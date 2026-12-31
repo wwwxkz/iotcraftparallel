@@ -725,3 +725,7 @@ Change:
 mosquitto_pub -h localhost -p 1883 -t home/cube/light -m "ON" -i iotcraft-client
 mosquitto_pub -h localhost -p 1883 -t home/cube/light -m "OFF" -i iotcraft-client
 ```
+
+## ESP32 USB creative client
+
+See [esp32-usb-client](esp32-usb-client/README.md) for a Windows keyboard and mouse front end, distributed two-core voxel rendering, and physical FPS measurements on three USB-connected ESP32 boards.

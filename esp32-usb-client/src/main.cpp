@@ -21,17 +21,17 @@ static inline bool inside(int x,int y,int z){return unsigned(x)<D && unsigned(z)
 static inline uint8_t ray(float dx,float dy,float dz){
   int x=int(c.x),y=int(c.y),z=int(c.z);
   int i=dx>=0?1:-1,j=dy>=0?1:-1,k=dz>=0?1:-1;
-  float a=1.f/fmaxf(fabsf(dx),0.000001f),b=1.f/fmaxf(fabsf(dy),0.000001f),d=1.f/fmaxf(fabsf(dz),0.000001f);
-  float u=(i>0?x+1-c.x:c.x-x)*a,v=(j>0?y+1-c.y:c.y-y)*b,w=(k>0?z+1-c.z:c.z-z)*d;
+  int a=int(8192.f/fmaxf(fabsf(dx),0.00002f)),b=int(8192.f/fmaxf(fabsf(dy),0.00002f)),d=int(8192.f/fmaxf(fabsf(dz),0.00002f));
+  int u=(i>0?x+1-c.x:c.x-x)*a,v=(j>0?y+1-c.y:c.y-y)*b,w=(k>0?z+1-c.z:c.z-z)*d;
   for(int h=0;h<150;h++){
-    float t;int face;
+    int t,face;
     if(u<v && u<w){t=u;u+=a;x+=i;face=i>0?1:2;}
     else if(v<w){t=v;v+=b;y+=j;face=j<0?0:3;}
     else{t=w;w+=d;z+=k;face=k>0?2:1;}
-    if(!inside(x,y,z)||t>64)return 0;
+    if(!inside(x,y,z)||t>64*8192)return 0;
     int material=world[y][z*D+x];
     if(material){
-      int fog=std::min(3,int(t*0.08333f));
+      int fog=std::min(3,t/(8192*12));
       int tone=((x*17+y*7+z*13)^(x>>1)^(z>>1))&1;
       return material*32+face*8+fog*2+tone;
     }
@@ -55,7 +55,10 @@ static void reply(uint32_t id,uint32_t code,const void* data,int n){
   Header h{0x32544f49,id,(uint32_t)n,code};
   uint32_t check=crc(data,n,crc(&h,sizeof h));
   Serial.write((uint8_t*)&h,sizeof h);
-  Serial.write((const uint8_t*)data,n);
+  for(int offset=0;offset<n;offset+=384){
+    Serial.write(((const uint8_t*)data)+offset,std::min(384,n-offset));
+    if(offset+384<n){Serial.flush();delay(1);}
+  }
   Serial.write((uint8_t*)&check,4);
 }
 void setup(){

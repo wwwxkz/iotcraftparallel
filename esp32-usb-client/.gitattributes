@@ -1,0 +1,5 @@
+runs/** -text
+*.py -text
+src/** -text
+platformio.ini -text
+*.cmd text eol=crlf

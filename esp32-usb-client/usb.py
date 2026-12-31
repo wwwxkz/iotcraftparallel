@@ -15,7 +15,12 @@ class Link:
         self.seq+=1
         s=self.s
         msg=struct.pack('<4sIII',b'IOT2',self.seq,len(data),op)+data
-        s.write(msg+struct.pack('<I',zlib.crc32(msg)))
+        payload=msg+struct.pack('<I',zlib.crc32(msg))
+        # A second reply flushes full USB packets on the CP210x driver.
+        if op==3:
+            fence=struct.pack('<4sIII',b'IOT2',self.seq,0,2)
+            payload+=fence+struct.pack('<I',zlib.crc32(fence))
+        s.write(payload)
         head=s.read(16)
         if len(head)!=16:raise TimeoutError('missing USB header')
         magic,seq,n,code=struct.unpack('<4sIII',head)
@@ -23,6 +28,11 @@ class Link:
         raw=s.read(n+4)
         if len(raw)!=n+4 or zlib.crc32(head+raw[:-4])!=int.from_bytes(raw[-4:],'little'):
             raise IOError(f'USB checksum or length {len(raw)} of {n+4}')
+        if op==3:
+            extra=s.read(24)
+            if len(extra)!=24 or struct.unpack('<4sIIII',extra[:20])!=(b'IOT2',self.seq,4,2,self.digest) or zlib.crc32(extra[:-4])!=int.from_bytes(extra[-4:],'little'):
+                raise IOError('world fence')
+        if op==2:self.digest=int.from_bytes(raw[:-4],'little')
         return code,raw[:-4]
     def reset(self):
         for _ in range(5):
@@ -40,7 +50,7 @@ class Link:
         a=np.frombuffer(raw,np.uint8)
         if code&1:a=np.repeat(a[1::2],a[::2])
         if len(a)!=H*W//p:raise IOError('incomplete tile')
-        return a.reshape(-1,W),code>>1,len(raw)+20
+        return a.reshape(-1,W),code>>1,len(raw)+44
 class Fleet:
     def __init__(self):
         self.links=[]

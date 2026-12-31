@@ -1,0 +1,51 @@
+{
+  "firmware": "fffbaed3ef952143151a3fa5186453f60181dc997ccff6d7d2fac2fc0e2d9f5e",
+  "free": [
+    148776,
+    148924,
+    148924
+  ],
+  "clock_MHz": 240,
+  "baud": 921600,
+  "python": "3.12.10",
+  "pygame": "2.5.9",
+  "numpy": "2.6.0",
+  "driver": "windows",
+  "template": "290eb6be0069b9f5f60facf1d3c8b8ac821dede4fd3c7273f74a50fb64882baa",
+  "order": [
+    [
+      1,
+      2,
+      3
+    ],
+    [
+      2,
+      3,
+      1
+    ],
+    [
+      3,
+      1,
+      2
+    ]
+  ],
+  "screen": [
+    960,
+    540
+  ],
+  "render": [
+    192,
+    108
+  ],
+  "cores": 2,
+  "sources": {
+    "benchmark.py": "169b8ea72a5d152ca3bf99882bd3ba6f7f3f458224149347232ac96542140ee8",
+    "deploy.py": "9e783bb8172b20c0dfe9f316603358e5f5fab7f26d5c07b7602ada5b445b7195",
+    "display.py": "52d321d3583f5e166183fcae0ace36713bb81aa138988115ec84c977fac7048a",
+    "play.py": "4e14af61ce7ac621ced0dad3d489a0e81647d312296344c40776c77ce1e46b26",
+    "usb.py": "010d135bc1a40aac63fb327b7686ba71d1a0f26072fa621917990ecaad001bb5",
+    "world.py": "6b3dcabb9347d3f0d4d8e9eaa076bd1cf8790ddc28529e014d558fca87f6db52",
+    "main.cpp": "eb4e73b448b95c73093bb5627190ebb88820760a2a63bb6a438b06a42fcf279e",
+    "platformio.ini": "16c1eb8ed419d2f0dc36c13c1bfe98b7d35348fd56da072c80c55cccb92b2c84"
+  }
+}

@@ -16,8 +16,9 @@ old=g.image
 pin=(home/'firmware.sha256').read_text().strip()
 g.pins['game']=pin
 g.pins['screen1']='a1fb8e3a42812dde86c9bb95e942f1c4e175bcb8597a52e26d41c7c268a31bdb'
+g.pins['screen2']='682e53d3447e57b1f066f6e6a4e5597f84e59d7e21578351dff82e7561bf1312'
 def image(key):
-    if key=='screen1':
+    if key in ('screen1','screen2'):
         previous=g.pins[key]
         b=(home/'private'/previous).read_bytes()
         assert g.sha(b)==previous

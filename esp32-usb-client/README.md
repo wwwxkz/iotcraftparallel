@@ -1,0 +1,40 @@
+# IoTCraft USB creative client
+
+Double-click **Play.cmd** and click inside the game window. All three ESP32s should stay connected. Use **Q** to close it before benchmarking, restoring or opening any serial monitor. Press **Esc** to release the mouse without closing. The window starts with the mouse released.
+
+![Physical three-worker frame](runs/20261231T161727396529Z/game.png)
+
+| Input | Action |
+|---|---|
+| WASD and mouse | Move and look |
+| Space / left Ctrl / left Shift | Fly up / down / faster |
+| Left / right click | Remove / place within 12 blocks |
+| 1–7 or wheel | Select material |
+| F1 / F3 / M | Help / HUD / map |
+| F5 / F9 | Save a new JSON snapshot / load newest |
+| F6 | Cycle active workers 3 → 1 → 2 → 3 |
+| Esc / Q | Release mouse / exit |
+
+Run `Play.cmd modern`, `Play.cmd default`, `Play.cmd creative` or `Play.cmd medieval`. A path to a compatible desktop JSON world also works. Drag a JSON file onto Play.cmd. F5 snapshots go into saves. Unsaved edits disappear on exit or reload.
+
+## What runs where
+
+This is a creative-mode port in the IoTCraft clone at upstream c987559ee3f5e7e86d3b2049a60a169fd703717e. It reads the original desktop-client/scripts/world_templates text files, implements wall, place, tp and look, and uses the BlockType names and WorldSaveData fields in desktop-client/src. All seven materials are unlimited so give commands have no effect. The volume is x,z from −44 to 43 and y from 0 to 15. Out-of-range saves are rejected. It uses flight and a simple point collision test. Glass and water are opaque. The Bevy runtime, multiplayer, MQTT device management, and full desktop physics and inventory are outside the USB port.
+
+Each board holds the same voxel volume. A worker traces every p-th row of a 192 × 108 image and splits those rows across both cores. Each link returns shaded palette indices as raw bytes or run lengths. The PC handles input, targeting, edits, persistence, sky color, palette, nearest-neighbor enlargement to 960 × 540 and the HUD. It never substitutes a software renderer. F6 controls the number of active renderers while all three links remain open.
+
+## Benchmark
+
+Close the game, double-click **Benchmark.cmd** and leave the window running through nine passes. Each run writes a fresh UTC folder in runs. `.venv\Scripts\python.exe verify.py` checks the original seals, rows, image hashes and timing calculations without hardware. `.venv\Scripts\python.exe smoke.py` checks the connected hardware and templates. See [methods](METHODS.md) and [raw timing data](runs/20261231T161727396529Z/frames.csv).
+
+| Workers | FPS | Relative rate | Median frame | p95 frame |
+|---|---:|---:|---:|---:|
+| A | 5.48 | 1.00× | 188.20 ms | 244.76 ms |
+| AB | 10.24 | 1.87× | 100.92 ms | 128.86 ms |
+| ABC | 14.43 | 2.63× | 71.33 ms | 89.72 ms |
+
+## Local deployment
+
+The game is already installed on these boards. Play and Benchmark use the local Python 3.12 environment in .venv. To recreate the host environment, use `py -3.12 -m venv .venv` and `.venv\Scripts\python.exe -m pip install -r requirements.txt`. The local port map is private. Keep this clone in the current workspace.
+
+**Restore-V1.cmd** reinstalls the prior app and verifies the original bytes after hardware reset. **Install.cmd** switches back to the pinned game firmware. Both require the existing study environment, archived images, physical identity map and backups. The guard refuses unexpected images. Do not run older study flash tools while the game is installed. The guard uses the shared board markers and a separate game extent history. Restore V1 before another study campaign. Build sources with the study Python and `-m platformio run -j 4` here. Rebuilding alone does not change the archived pinned image or deploy it.
