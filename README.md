@@ -8,9 +8,9 @@ This fork adds a [Windows creative client](esp32-usb-client/README.md) to [Georg
 2. For new boards, run [Install.cmd](esp32-usb-client/Install.cmd) and check the listed ports before flashing. For boards already running the firmware, use [Setup.cmd](esp32-usb-client/Setup.cmd).
 3. Double-click **[Play.cmd](Play.cmd)** at the repository root. Click inside to capture the mouse and press Q to quit.
 
-[Benchmark.cmd](esp32-usb-client/Benchmark.cmd) measured **21.26, 36.47 and 45.84 FPS** with one, two and three active workers at 192 × 108, displayed at 960 × 540. See the [test method](esp32-usb-client/METHODS.md) and [measured results](esp32-usb-client/runs/20261231T163821046165Z/summary.csv).
+[Benchmark.cmd](esp32-usb-client/Benchmark.cmd) measured **31.29, 52.45 and 66.82 FPS** across two runs with one, two and three active workers at 192 × 108, displayed at 960 × 540. See the [test method](esp32-usb-client/METHODS.md) and [measured results](esp32-usb-client/runs/).
 
-![IoTCraft Parallel rendering the Medieval template](esp32-usb-client/runs/20261231T163821046165Z/game.png)
+![IoTCraft Parallel rendering the Medieval template](esp32-usb-client/runs/20261231T170137851448Z/game.png)
 
 ## Upstream project
 

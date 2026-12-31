@@ -2,7 +2,7 @@
 
 On a new machine [set up the boards](#setup-on-another-windows-pc) first. Double-click **Play.cmd** and click inside the game window. All three ESP32s should stay connected. Use **Q** to close it before benchmarking, restoring or opening any serial monitor. Press **Esc** to release the mouse without closing. The window starts with the mouse released.
 
-![Physical three-worker frame](runs/20261231T163821046165Z/game.png)
+![Physical three-worker frame](runs/20261231T170137851448Z/game.png)
 
 | Input | Action |
 |---|---|
@@ -25,15 +25,15 @@ Each board holds the same voxel volume. A worker traces every p-th row of a 192 
 
 ## Benchmark
 
-Close the game, double-click **Benchmark.cmd** and leave the window running through nine passes. Each run writes a fresh UTC folder in runs. `.venv\Scripts\python.exe verify.py` checks the original seals, rows, image hashes and timing calculations without hardware. `.venv\Scripts\python.exe smoke.py` checks the connected hardware and templates. See [methods](METHODS.md), the [original run](runs/20261231T161727396529Z/summary.csv), [optimized run](runs/20261231T163821046165Z/summary.csv) and [per-frame records](runs/20261231T163821046165Z/frames.csv).
+Close the game, double-click **Benchmark.cmd** and leave the window running through nine passes. Each run writes a fresh UTC folder in runs. `.venv\Scripts\python.exe verify.py` checks the original seals, rows, image hashes and timing calculations without hardware. `.venv\Scripts\python.exe smoke.py` checks the connected hardware and templates. See [methods](METHODS.md) and [raw journals](runs/). The last column of rates pools two sessions, including a hardware reset between them. This gives 540 timed frames per worker count with the final code.
 
-| Workers | Original FPS | Optimized FPS | Gain at same board count | Optimized median / p95 |
-|---|---:|---:|---:|---:|
-| A | 5.48 | 21.26 | 3.88× | 46.34 / 59.28 ms |
-| AB | 10.24 | 36.47 | 3.56× | 26.97 / 33.69 ms |
-| ABC | 14.43 | 45.84 | 3.18× | 20.78 / 25.89 ms |
+| Workers | Original | Streamed | Tiles | Paired | Batched FPS | Final p95 |
+|---|---:|---:|---:|---:|---:|---:|
+| A | 5.48 | 21.26 | 30.46 | 31.17 | 31.29 | 38.65 ms |
+| AB | 10.24 | 36.47 | 52.09 | 49.17 | 52.45 | 22.96 ms |
+| ABC | 14.43 | 45.84 | 64.76 | 59.19 | 66.82 | 18.26 ms |
 
-Three optimized workers delivered 2.16 times the single-worker frame rate. These measurements include a USB retry in one measured ABC frame. Every indexed image matched the original run at 192 × 108. The desktop display remains 960 × 540. Each configuration includes 270 timed frames on one Windows host. A different view or machine can change the rate.
+Three workers delivered 2.14 times the rate of one with the final code. The [first final session](runs/20261231T170015295691Z/summary.csv) and [reset repeat](runs/20261231T170137851448Z/summary.csv) had zero retries. Each indexed image matched the original. Of 540 three-board frames, 441 were within the 16.67 ms budget. Results vary by view and machine.
 
 ## Setup on another Windows PC
 

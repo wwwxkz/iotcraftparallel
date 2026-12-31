@@ -18,3 +18,11 @@ Run 20261231T163821046165Z delivered 855 frames. It had zero warm-up retries and
 
 ### Rebuild check
 A clean Windows checkout installed the host requirements, attached to all three flashed boards via Setup.cmd and passed smoke.py and verify.py. PlatformIO Core 6.2.0 rebuilt the application from that checkout. Both 302,160-byte builds had identical executable segments. The differences were in the build time, embedded ELF digest and trailing image checksums. The benchmark manifest records the SHA256 of the flashed build.
+
+## Follow-up hardware runs
+
+The tile experiment (165522 UTC) groups horizontal occupancy runs into at most 24 rectangles per layer. A full-layer box bounds any more complex map. The ESP32 projects each box with 0.10 voxel slack and checks eight-column groups. It casts individual rays at all potential intersections. The idle loop waits for the first byte. The fence follows a UART drain and a 280 microsecond delay.
+
+The paired experiment (165857) streams bottom bands first, precomputes the tone bit at map update and packs two successive short tone changes into one byte. The PC reuses its SDL palette and surface. Reduced volume coincided with worse ABC performance. The final receiver batches reads through guaranteed subsequent fields without changing the device image. Runs 170015 and 170137 shared this code, with a guarded reset and new host process before the second. All indexed frames matched the original by position. Divide total frames by total timed seconds for FPS. Compute p95 over the combined latency samples.
+
+For development diagnostics only, run profile_worker.py with a new CSV filename. It checks full frames and rank-zero stripes on A without a display. The normal benchmark requires three connected boards.
