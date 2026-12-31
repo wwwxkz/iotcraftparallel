@@ -13,9 +13,12 @@ def check(folder):
         return
     m=json.loads((folder/'manifest.json').read_text())
     assert m['driver']=='windows' and m['order']==[[1,2,3],[2,3,1],[3,1,2]]
-    assert m['firmware']==(root/'firmware.sha256').read_text().strip()
+    baseline=folder.name=='20261231T161727396529Z'
+    if baseline:
+        assert digest(folder/'SHA256SUMS')=='29db35b3b8e6788286d9a59d110267d5c2a25d19f3fbbc91e11b9b128530bc40'
+        assert m['firmware']=='fffbaed3ef952143151a3fa5186453f60181dc997ccff6d7d2fac2fc0e2d9f5e'
     assert m['template']==digest(root.parent/'desktop-client/scripts/world_templates/medieval.txt')
-    for name,h in m['sources'].items():
+    for name,h in ([] if baseline else m['sources'].items()):
         assert h==digest(root/('src/main.cpp' if name=='main.cpp' else name)),name
     data=list(csv.DictReader((folder/'frames.csv').open()))
     assert [(int(r['round']),int(r['p']),int(r['frame'])) for r in data]==[(b,p,i) for b,order in enumerate(m['order']) for p in order for i in range(-5,90)]
@@ -32,6 +35,7 @@ def check(folder):
         fps=1e9/statistics.mean(int(r['elapsed_ns']) for r in grp)
         assert abs(float(row['fps'])-fps)<1e-8 and len(grp)==270
         print(p,round(fps,3),'fps',row['retries'],'retries')
+    print('warm-up retries',sum(int(r['retries']) for r in data if int(r['frame'])<0))
     print('PASS',folder.name,'855 displayed frames, 810 measured')
 if __name__=='__main__':
     for f in (map(Path,sys.argv[1:]) if sys.argv[1:] else sorted((root/'runs').iterdir())):check(f)

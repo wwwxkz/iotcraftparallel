@@ -33,7 +33,13 @@ Close the game, double-click **Benchmark.cmd** and leave the window running thro
 | AB | 10.24 | 1.87× | 100.92 ms | 128.86 ms |
 | ABC | 14.43 | 2.63× | 71.33 ms | 89.72 ms |
 
-## Local deployment
+## Setup on another Windows PC
+
+Clone this fork, install 64-bit Python 3.12 with the Windows py launcher and a working USB serial driver, then open esp32-usb-client. Connect three classic dual-core ESP32 DevKit boards. Run **Install.cmd** on blank boards to install the dependencies and PlatformIO, build and upload the firmware. Check the selected ports before typing FLASH. This overwrites existing firmware. For boards already running this firmware use **Setup.cmd** to install the host and check all three connections without flashing.
+
+The default is exactly three CP210x bridges. To specify the order use `Install.cmd --ports PORT_A PORT_B PORT_C` or `Setup.cmd --ports PORT_A PORT_B PORT_C` with the actual Windows port names. Play.cmd also bootstraps host setup. The game uses the repository's desktop-client templates, so keep the clone together. Port names, local builds, environments and game saves are ignored. Benchmark.cmd repeats the physical test. All three boards stay connected even for the single-worker case. The original lab restore is unavailable without its private backups.
+
+## Original workspace
 
 The game is already installed on these boards. Play and Benchmark use the local Python 3.12 environment in .venv. To recreate the host environment, use `py -3.12 -m venv .venv` and `.venv\Scripts\python.exe -m pip install -r requirements.txt`. The local port map is private. Keep this clone in the current workspace.
 

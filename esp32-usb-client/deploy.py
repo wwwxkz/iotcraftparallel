@@ -1,50 +1,44 @@
-"""Local lab launcher. Run with study Python from this client directory."""
+"""Bind three existing workers, or build and flash explicitly selected devkits."""
+import argparse,hashlib,json,os,subprocess,sys
 from pathlib import Path
-import os,sys,shutil,datetime,contextlib,io,gc,hashlib
-home=Path(__file__).resolve().parent
-os.chdir(home.parents[1]/'study')
-sys.path.insert(0,'closure')
-import guard as g
-assert __debug__
-def event(msg):
-    text=datetime.datetime.now(datetime.UTC).isoformat()+' '+msg
-    with (home/'deployment.log').open('a') as f:print(text,file=f)
-    g.record('iotcraft '+msg)
-    print(text,flush=True)
-g.event=event
-old=g.image
-pin=(home/'firmware.sha256').read_text().strip()
-g.pins['game']=pin
-g.pins['screen1']='a1fb8e3a42812dde86c9bb95e942f1c4e175bcb8597a52e26d41c7c268a31bdb'
-g.pins['screen2']='682e53d3447e57b1f066f6e6a4e5597f84e59d7e21578351dff82e7561bf1312'
-def image(key):
-    if key in ('screen1','screen2'):
-        previous=g.pins[key]
-        b=(home/'private'/previous).read_bytes()
-        assert g.sha(b)==previous
-        return b
-    if key!='game':return old(key)
-    b=(home/'private'/pin).read_bytes()
-    assert g.sha(b)==pin and len(b)<=g.extent
-    return b
-g.image=image
-prior=g.vault
-g.vault=Path('private/iotcraft')
-g.vault.mkdir(exist_ok=True)
-if __name__=='__main__':
-    target=sys.argv[1]
-    assert target in ('game','v1','cold')
-    order=(0,) if sys.argv[2:]==['pilot'] else (1,0,2)
-    for i in order:
-        for ext in ['bin','sha']:
-            source=prior/f'original{i}.{ext}'
-            dest=g.vault/source.name
-            if not dest.exists():shutil.copyfile(source,dest)
-            assert dest.read_bytes()==source.read_bytes()
-        assert g.sha((g.vault/f'original{i}.bin').read_bytes())=='d9d87d1121edee025a178292f28ecf6caa4a60fae90340daaee643607ec010a5'
-        g.action(i,target)
-        gc.collect()
-    if target=='game':
-        import json
-        (home/'private/ports.json').write_text(json.dumps(g.ports))
-    event(''.join('ABC'[i] for i in order)+' finished '+target)
+from serial.tools.list_ports import comports
+from usb import Link,ROOT
+
+def select(request,devices):
+    choices={p.device:p for p in devices}
+    if not request:
+        request=sorted(k for k,v in choices.items() if (v.vid,v.pid)==(0x10c4,0xea60))
+    if len(request)!=3 or len(set(request))!=3 or not set(request)<=choices.keys():
+        raise SystemExit('Select three distinct serial ports with --ports. Available: '+', '.join(choices))
+    return request
+
+def run():
+    os.chdir(ROOT)
+    ap=argparse.ArgumentParser()
+    ap.add_argument('--ports',nargs=3)
+    ap.add_argument('--flash',action='store_true')
+    args=ap.parse_args()
+    ports=select(args.ports,comports())
+    folder=ROOT/'private'
+    folder.mkdir(exist_ok=True)
+    if args.flash:
+        if (folder/'lab.py').exists():raise SystemExit('Use Install.cmd on the protected lab rig.')
+        print('ESP32 DevKit flash targets:',*ports)
+        if input('Existing bootloader, partition table and app may be overwritten. Type FLASH to proceed: ')!='FLASH':
+            raise SystemExit('Cancelled')
+        def runpy(*args):subprocess.run([sys.executable,'-m',*args],check=True)
+        runpy('pip','install','platformio==6.2.0')
+        runpy('platformio','run')
+        binary=ROOT/'.pio/build/esp32dev/firmware.bin'
+        h=hashlib.sha256(binary.read_bytes()).hexdigest()
+        for port in ports:
+            runpy('platformio','run','-t','upload','--upload-port',port)
+            if hashlib.sha256(binary.read_bytes()).hexdigest()!=h:raise RuntimeError('Build changed during install')
+        (folder/'installed.sha256').write_text(h)
+    for i,port in enumerate(ports):
+        link=Link(port)
+        try:print('ABC'[i],link.reset(),'bytes free')
+        finally:link.s.close()
+    (folder/'ports.json').write_text(json.dumps(ports))
+    print('Three workers ready. Run Play.cmd.')
+if __name__=='__main__':run()

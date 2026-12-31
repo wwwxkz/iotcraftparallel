@@ -42,7 +42,8 @@ def run():
     orders=[[1,2,3],[2,3,1],[3,1,2]]
     try:
         fleet=Fleet();fleet.sync(w)
-        meta=dict(firmware=(ROOT/'firmware.sha256').read_text().strip(),free=fleet.free,clock_MHz=240,baud=921600,
+        pin=ROOT/('firmware.sha256' if (ROOT/'private/lab.py').exists() else 'private/installed.sha256')
+        meta=dict(firmware=pin.read_text().strip() if pin.exists() else 'external-unverified',free=fleet.free,clock_MHz=240,baud=921600,
             python=platform.python_version(),pygame=pg.version.ver,numpy=np.__version__,driver=pg.display.get_driver(),
             template=sha(template.read_bytes()),order=orders,screen=[960,540],render=[192,108],cores=2,
             sources={p.name:sha(p.read_bytes()) for p in [*ROOT.glob('*.py'),ROOT/'src/main.cpp',ROOT/'platformio.ini']})
