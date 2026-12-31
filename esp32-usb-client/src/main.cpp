@@ -2,7 +2,7 @@
 #include <esp_rom_crc.h>
 #include <cmath>
 
-constexpr int W=192,H=108,D=88,Y=24;
+constexpr int W=192,H=108,D=88,Y=16;
 static uint8_t *world[Y],*pixels,*packed;
 static TaskHandle_t worker;
 static SemaphoreHandle_t done;
@@ -67,6 +67,7 @@ void setup(){
   for(auto &p:world)p=(uint8_t*)calloc(D*D,1);
   done=xSemaphoreCreateBinary();
   xTaskCreatePinnedToCore(task,"alternate",4096,nullptr,1,&worker,0);
+  Serial.printf("IOT2 ready %u\n",ESP.getFreeHeap());
 }
 void loop(){
   if(!Serial.available()){delay(1);return;}
@@ -74,9 +75,10 @@ void loop(){
   Header h{};h.magic=0x49;
   if(Serial.readBytes((uint8_t*)&h+1,15)!=15||h.magic!=0x32544f49||h.len>sizeof body)return;
   uint32_t check;
-  if(Serial.readBytes(body,h.len)!=h.len||Serial.readBytes((uint8_t*)&check,4)!=4||check!=crc(body,h.len,crc(&h,sizeof h)))return;
-  for(auto p:world)if(!p)return;
-  if(!pixels||!packed||!done||!worker)return;
+  if((h.len&&Serial.readBytes(body,h.len)!=h.len)||Serial.readBytes((uint8_t*)&check,4)!=4||check!=crc(body,h.len,crc(&h,sizeof h)))return;
+  uint32_t fault=(!pixels||!packed||!done||!worker)?100:0;
+  for(int y=0;y<Y;y++)if(!world[y])fault=y+1;
+  if(fault){reply(h.id,255,&fault,4);return;}
   if(h.op==1){
     for(auto p:world)memset(p,0,D*D);
     uint32_t info[]={W,H,ESP.getFreeHeap(),getCpuFrequencyMhz()};

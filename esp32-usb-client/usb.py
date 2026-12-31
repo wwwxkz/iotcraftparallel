@@ -2,7 +2,7 @@ from pathlib import Path
 import struct,json,serial,time,zlib,concurrent.futures as cf
 import numpy as np
 ROOT=Path(__file__).resolve().parent
-W,H,D,Y=192,108,88,24
+W,H,D,Y=192,108,88,16
 class Link:
     def __init__(self,port):
         self.seq=0
@@ -10,6 +10,7 @@ class Link:
         s.rts=s.dtr=False
         s.port=port
         s.open()
+        if hasattr(s,"set_buffer_size"):s.set_buffer_size(rx_size=65536,tx_size=16384)
     def request(self,op,data=b''):
         self.seq+=1
         s=self.s
@@ -21,13 +22,14 @@ class Link:
         if magic!=b'IOT2' or seq!=self.seq or n>W*H:raise IOError('USB frame sequence')
         raw=s.read(n+4)
         if len(raw)!=n+4 or zlib.crc32(head+raw[:-4])!=int.from_bytes(raw[-4:],'little'):
-            raise IOError('USB checksum')
+            raise IOError(f'USB checksum or length {len(raw)} of {n+4}')
         return code,raw[:-4]
     def reset(self):
         for _ in range(5):
             self.s.reset_input_buffer()
             try:
                 op,data=self.request(1)
+                if op==255:raise RuntimeError('memory fault '+str(int.from_bytes(data,'little')))
                 w,h,free,mhz=struct.unpack('<IIII',data)
                 if (op,w,h,mhz)!=(1,W,H,240):raise ValueError('wrong firmware')
                 return free
