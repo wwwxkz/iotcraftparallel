@@ -21,34 +21,45 @@ class Link:
             fence=struct.pack('<4sIII',b'IOT2',self.seq,0,2)
             payload+=fence+struct.pack('<I',zlib.crc32(fence))
         s.write(payload)
-        head=s.read(16)
+        # Each outstanding render has an CRC-checked 24-byte world
+        # fence after the image. Pull its guaranteed minimum up front.
+        head=s.read(40 if op==3 else 16)
+        buf=head[16:]
+        head=head[:16]
         if len(head)!=16:raise TimeoutError('missing USB header')
         magic,seq,n,code=struct.unpack('<4sIII',head)
         if magic!=b'IOT2' or seq!=self.seq or n>W*H:raise IOError('USB frame sequence')
         if op==3 and n==0 and code in (0x35545342,0x36545342):
             paired=code==0x36545342
             bands=[]
-            crc=zlib.crc32(head)
-            for _ in range(9):
-                header=s.read(2)
-                size=int.from_bytes(header,'little')
-                if len(header)!=2 or not 0<size<=W*H//9:raise IOError(('band header',len(bands),header.hex(),s.in_waiting))
-                chunk=s.read(size)
-                if len(chunk)!=size:raise IOError('short band')
-                crc=zlib.crc32(chunk,zlib.crc32(header,crc))
-                bands.append(chunk)
-            end=s.read(8)
+            # Read through the next header and prefetch bytes that must
+            # follow it. Do not assume a serial read is a frame boundary.
+            cursor=0
+            for index in range(9):
+                offset=cursor
+                size=int.from_bytes(buf[offset:offset+2],'little')
+                if not 0<size<=W*H//9:raise IOError('band header')
+                cursor=offset+2+size
+                minimum=cursor+(8-index)*2+32
+                if len(buf)<minimum:
+                    buf+=s.read(minimum-len(buf))
+                    if len(buf)<minimum:raise IOError('short band')
+                bands.append(buf[offset+2:cursor])
+            crc=zlib.crc32(buf[:cursor],zlib.crc32(head))
+            end=buf[cursor:cursor+8]
+            extra=buf[cursor+8:]
             if len(end)!=8 or zlib.crc32(end[:4],crc)!=int.from_bytes(end[4:],'little'):
                 raise IOError('band checksum')
             code=int.from_bytes(end[:4],'little')
             if paired:code=-code
             raw=None
         else:
-            raw=s.read(n+4)
+            body=buf+s.read(n+4+(24 if op==3 else 0)-len(buf))
+            raw=body[:n+4]
+            extra=body[n+4:]
             if len(raw)!=n+4 or zlib.crc32(head+raw[:-4])!=int.from_bytes(raw[-4:],'little'):
                 raise IOError(f'USB checksum or length {len(raw)} of {n+4}')
         if op==3:
-            extra=s.read(24)
             if len(extra)!=24 or struct.unpack('<4sIIII',extra[:20])!=(b'IOT2',self.seq,4,2,self.digest) or zlib.crc32(extra[:-4])!=int.from_bytes(extra[-4:],'little'):
                 raise IOError('world fence')
         if op==2:self.digest=int.from_bytes(raw[:-4],'little')
