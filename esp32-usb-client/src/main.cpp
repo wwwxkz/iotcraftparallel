@@ -2,7 +2,12 @@
 #include <esp_rom_crc.h>
 #include <cmath>
 
-constexpr int W=192,H=108,D=88,Y=16;
+constexpr int W=192,H=108,D=88,Y=16,S=D+2;
+static int highest;
+struct Bounds {int left=D,right=-1,nearZ=D,farZ=-1;};
+static Bounds bounds[Y];
+static float nearPlane[Y],farPlane[Y];
+static uint32_t worldCrc;
 static uint8_t *world[Y],*pixels,*packed;
 static TaskHandle_t worker;
 static SemaphoreHandle_t done;
@@ -11,66 +16,121 @@ struct __attribute__((packed)) Header {uint32_t magic,id,len,op;};
 struct Camera {float x,y,z,yaw,pitch;int rank,size;};
 static Camera c;
 static float sx,cx,sy,cy;
+// Outer bounds, including a full voxel of slack for Q13 rounding.
+// At t<=64 a ray with |component|<1.45 takes <95 steps on one
+// axis: truncating each step by <1/8192 shifts it by <0.018 cells.
+static void project(){
+  for(int y=0;y<=highest;y++){
+    const auto& b=bounds[y];
+    float x0=(b.left-c.x)*sx,x1=(b.right+1-c.x)*sx;
+    float z0=(c.z-b.farZ-1)*cx,z1=(c.z-b.nearZ)*cx;
+    nearPlane[y]=std::min(x0,x1)+std::min(z0,z1)-1.f;
+    farPlane[y]=std::max(x0,x1)+std::max(z0,z1)+1.f;
+  }
+}
 static int rows;
+static volatile int completed;
+constexpr int BANDS=9;
 static uint32_t crc(const void* p, size_t n,uint32_t seed=0){
   return esp_rom_crc32_le(seed,(const uint8_t*)p,n);
 }
 
 static inline bool inside(int x,int y,int z){return unsigned(x)<D && unsigned(z)<D && unsigned(y)<Y;}
 // Coordinates are shifted by half a voxel on the wire to preserve integer block centers.
-static inline uint8_t ray(float dx,float dy,float dz){
-  int x=int(c.x),y=int(c.y),z=int(c.z);
-  int i=dx>=0?1:-1,j=dy>=0?1:-1,k=dz>=0?1:-1;
-  int a=int(8192.f/fmaxf(fabsf(dx),0.00002f)),b=int(8192.f/fmaxf(fabsf(dy),0.00002f)),d=int(8192.f/fmaxf(fabsf(dz),0.00002f));
-  int u=(i>0?x+1-c.x:c.x-x)*a,v=(j>0?y+1-c.y:c.y-y)*b,w=(k>0?z+1-c.z:c.z-z)*d;
-  for(int h=0;h<150;h++){
-    int t,face;
-    if(u<v && u<w){t=u;u+=a;x+=i;face=i>0?1:2;}
-    else if(v<w){t=v;v+=b;y+=j;face=j<0?0:3;}
-    else{t=w;w+=d;z+=k;face=k>0?2:1;}
-    if(!inside(x,y,z)||t>64*8192)return 0;
-    int material=world[y][z*D+x];
-    if(material){
-      int fog=std::min(3,t/(8192*12));
-      int tone=((x*17+y*7+z*13)^(x>>1)^(z>>1))&1;
-      return material*32+face*8+fog*2+tone;
-    }
+// One solid sentinel ring makes leaving the map a single byte test.
+// DDA ties cross Z, then Y, then X, as in the original renderer.
+static inline uint8_t ray(float dx,float dy,float dz,int b,int v,int y,int skip){
+  int x=int(c.x),z=int(c.z);
+  int i=dx>=0?1:-1,j=dy>=0?1:-1,k=dz>=0?S:-S;
+  int a=int(8192.f/fmaxf(fabsf(dx),0.00002f)),d=int(8192.f/fmaxf(fabsf(dz),0.00002f));
+  int u=(i>0?x+1-c.x:c.x-x)*a,w=(k>0?z+1-c.z:c.z-z)*d;
+  if(skip>0){
+    // Only skip crossings strictly before the interval, preserving ties.
+    int nx=u<skip ? (skip-1-u)/a+1 : 0;
+    int nz=w<skip ? (skip-1-w)/d+1 : 0;
+    x+=nx*i;z+=nz*(k>0?1:-1);
+    if(unsigned(x)>=D||unsigned(z)>=D)return 0;
+    u+=nx*a;w+=nz*d;
   }
-  return 0;
+  int offset=(z+1)*S+x+1;
+  const uint8_t *layer=world[y];
+  for(;;){
+    int t,face;
+    if(u<v && u<w){t=u;u+=a;offset+=i;face=i>0?1:2;}
+    else if(v<w){t=v;v+=b;y+=j;if(unsigned(y)>unsigned(highest))return 0;layer=world[y];face=j<0?0:3;}
+    else{t=w;w+=d;offset+=k;face=k>0?2:1;}
+    int material=layer[offset];
+    if(!material)continue;
+    if(material==255||t>64*8192)return 0;
+    int fog=std::min(3,t/(8192*12));
+    int hitX=offset%S-1,hitZ=offset/S-1;
+    int tone=(hitX ^ y ^ hitZ ^ (hitX>>1) ^ (hitZ>>1))&1;
+    return material*32+face*8+fog*2+tone;
+  }
 }
-static void render(int lane){
+static inline __attribute__((always_inline)) void render(int lane,int firstRow){
   for(int row=lane;row<rows;row+=2){
-    float v=(53.5f-(row*c.size+c.rank))/111.f;
+    float v=(53.5f-((row+firstRow)*c.size+c.rank))/111.f;
     float forward=cy-v*sy,dy=sy+v*cy;
+    int y=int(c.y);
+    const int step=dy>=0?1:-1;
+    const int b=int(8192.f/fmaxf(fabsf(dy),0.00002f));
+    int first=(step>0?y+1-c.y:c.y-y)*b;
+    int skip=0,entry=0;
+    // All columns have the same vertical crossings and forward
+    // component. Reject layers outside this row's projected interval.
+    bool possible=false;
+    while(unsigned(y)<Y && entry<=64*8192){
+      if(y<=highest && bounds[y].right>=0){
+        float lo=entry*(forward/8192.f),hi=std::min(first,64*8192)*(forward/8192.f);
+        if(std::max(lo,hi)>=nearPlane[y] && std::min(lo,hi)<=farPlane[y]){
+          possible=true;
+          skip=entry;
+          if(forward>0.05f && lo<nearPlane[y])
+            skip=std::max(entry,int(nearPlane[y]*(8192.f/forward)));
+          // Replay entry and its ties when starting at a layer boundary.
+          if(skip==entry && y!=int(c.y)){y-=step;first=entry;}
+          break;
+        }
+      }
+      entry=first;
+      if(entry>64*8192)break;
+      first+=b;y+=step;
+    }
+    if(!possible){memset(pixels+(firstRow+row)*W,0,W);continue;}
     for(int col=0;col<W;col++){
       float u=(col-95.5f)/111.f;
-      pixels[row*W+col]=ray(forward*sx+u*cx,dy,-forward*cx+u*sx);
+      pixels[(firstRow+row)*W+col]=ray(forward*sx+u*cx,dy,-forward*cx+u*sx,b,first,y,skip);
     }
   }
 }
 static void task(void*){
-  for(;;){ulTaskNotifyTake(pdTRUE,portMAX_DELAY);render(1);xSemaphoreGive(done);}
+  for(;;){
+    ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
+    for(int band=0;band<BANDS;band++){
+      render(1,band*rows);
+      __atomic_store_n(&completed,band+1,__ATOMIC_RELEASE);
+    }
+    xSemaphoreGive(done);
+  }
 }
 static void reply(uint32_t id,uint32_t code,const void* data,int n){
   Header h{0x32544f49,id,(uint32_t)n,code};
   uint32_t check=crc(data,n,crc(&h,sizeof h));
   Serial.write((uint8_t*)&h,sizeof h);
-  for(int offset=0;offset<n;offset+=384){
-    Serial.write(((const uint8_t*)data)+offset,std::min(384,n-offset));
-    if(offset+384<n){Serial.flush();delay(1);}
-  }
+  Serial.write((const uint8_t*)data,n);
   Serial.write((uint8_t*)&check,4);
 }
 void setup(){
   pinMode(2,INPUT);
-  Serial.setRxBufferSize(8192);Serial.begin(921600);Serial.setTimeout(500);
+  Serial.setTxBufferSize(8192);Serial.setRxBufferSize(8192);Serial.begin(921600);Serial.setTimeout(500);
 
   pixels=(uint8_t*)malloc(W*H);
-  packed=(uint8_t*)malloc(W*H+2);
-  for(auto &p:world)p=(uint8_t*)calloc(D*D,1);
+  packed=(uint8_t*)malloc(W*H/BANDS+2);
+  for(auto &p:world)p=(uint8_t*)malloc(S*S);
   done=xSemaphoreCreateBinary();
   xTaskCreatePinnedToCore(task,"alternate",4096,nullptr,1,&worker,0);
-  Serial.printf("IOT2 ready %u\n",ESP.getFreeHeap());
+  Serial.printf("IOT2 ready %lu\n",ESP.getFreeHeap());
 }
 void loop(){
   if(!Serial.available()){delay(1);return;}
@@ -83,33 +143,71 @@ void loop(){
   for(int y=0;y<Y;y++)if(!world[y])fault=y+1;
   if(fault){reply(h.id,255,&fault,4);return;}
   if(h.op==1){
-    for(auto p:world)memset(p,0,D*D);
+    highest=0;worldCrc=0;
+    for(auto& b:bounds)b=Bounds{};
+    for(auto p:world){
+      memset(p,255,S*S);
+      for(int z=1;z<=D;z++)memset(p+z*S+1,0,D);
+    }
     uint32_t info[]={W,H,ESP.getFreeHeap(),getCpuFrequencyMhz()};
     reply(h.id,1,info,sizeof info);
   }else if(h.op==2&&h.len%7==0){
     for(unsigned s=0;s<h.len;s+=7){
       uint8_t* q=body+s;
       if(q[6]>7||!inside(q[0],q[1],q[2])||!inside(q[3],q[4],q[5]))return;
-      for(int y=q[1];y<=q[4];y++)for(int z=q[2];z<=q[5];z++)
-        for(int x=q[0];x<=q[3];x++)world[y][z*D+x]=q[6];
+      if(q[6])highest=std::max(highest,int(q[4]));
+      for(int y=q[1];y<=q[4];y++){
+        if(q[6]){
+          auto& b=bounds[y];
+          b.left=std::min<int>(b.left,q[0]);b.right=std::max<int>(b.right,q[3]);
+          b.nearZ=std::min<int>(b.nearZ,q[2]);b.farZ=std::max<int>(b.farZ,q[5]);
+        }
+        for(int z=q[2];z<=q[5];z++)
+        for(int x=q[0];x<=q[3];x++)world[y][(z+1)*S+x+1]=q[6];
+      }
     }
-    uint32_t digest=0;for(auto p:world)digest=crc(p,D*D,digest);
-    reply(h.id,2,&digest,4);
+    if(h.len || !worldCrc){
+      worldCrc=0;
+      for(auto p:world)for(int z=1;z<=D;z++)worldCrc=crc(p+z*S+1,D,worldCrc);
+    }
+    reply(h.id,2,&worldCrc,4);
   }else if(h.op==3&&h.len==sizeof c){
     memcpy(&c,body,sizeof c);
     if(c.size<1||c.size>3||c.rank<0||c.rank>=c.size||!inside(int(c.x),int(c.y),int(c.z)))return;
     uint32_t start=micros();
-    rows=H/c.size;
-    sx=sinf(c.yaw);cx=cosf(c.yaw);sy=sinf(c.pitch);cy=cosf(c.pitch);
-    xTaskNotifyGive(worker);render(0);
-    xSemaphoreTake(done,portMAX_DELAY);
-    int n=rows*W,out=0;
-    for(int a=0;a<n&&out<n;){
-      int last=a+1;
-      while(last<n&&last-a<255&&pixels[last]==pixels[a])last++;
-      packed[out++]=last-a;packed[out++]=pixels[a];a=last;
+    rows=H/(c.size*BANDS);
+    sx=sinf(c.yaw);cx=cosf(c.yaw);sy=sinf(c.pitch);cy=cosf(c.pitch);project();
+    // Stream while the UART drains the preceding band. One CRC covers
+    // the header, all nine length-prefixed bands, and the worker timer.
+    Header outHead{0x32544f49,h.id,0,0x35545342};
+    uint32_t running=crc(&outHead,sizeof outHead);
+    Serial.write((uint8_t*)&outHead,sizeof outHead);
+    __atomic_store_n(&completed,0,__ATOMIC_RELEASE);
+    xTaskNotifyGive(worker);
+    for(int band=0;band<BANDS;band++){
+      render(0,band*rows);
+      while(__atomic_load_n(&completed,__ATOMIC_ACQUIRE)<=band)taskYIELD();
+      auto block=pixels+band*rows*W;
+      int n=rows*W,out=0;
+      for(int a=0;a<n&&out<n;){
+        int last=a+1;
+        while(last<n&&last-a<127&&block[last]==block[a])last++;
+        // Adjacent blocks often differ only in their tone bit.
+        if(a && (block[a]^block[a-1])==1)packed[out++]=128+(last-a);
+        else {packed[out++]=last-a;packed[out++]=block[a];}
+        a=last;
+      }
+      uint16_t len=std::min(out,n);
+      uint8_t *data=out<n?packed:block;
+      running=crc(data,len,crc(&len,2,running));
+      Serial.write((uint8_t*)&len,2);
+      Serial.write(data,len);
     }
+    xSemaphoreTake(done,portMAX_DELAY);
     uint32_t duration=micros()-start;
-    reply(h.id,(duration<<1)|(out<n),out<n?packed:pixels,std::min(out,n));
+    running=crc(&duration,4,running);
+    Serial.write((uint8_t*)&duration,4);
+    Serial.write((uint8_t*)&running,4);
+    Serial.flush();delay(1);
   }
 }

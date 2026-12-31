@@ -49,6 +49,8 @@ def run():
             sources={p.name:sha(p.read_bytes()) for p in [*ROOT.glob('*.py'),ROOT/'src/main.cpp',ROOT/'platformio.ini']})
         assert meta['driver']!='dummy'
         (folder/'manifest.json').write_text(json.dumps(meta,indent=2))
+        with (ROOT/'runs/20261231T161727396529Z/frames.csv').open() as original:
+            expected={int(r['frame']):r['sha256'] for r in csv.DictReader(original)}
         ref={}
         with (folder/'frames.csv').open('x',newline='') as file:
             writer=csv.writer(file)
@@ -77,6 +79,7 @@ def run():
                         digest=sha(pixels)
                         writer.writerow([b,p,i,elapsed,retry,sum(sizes),' '.join(map(str,us)),digest])
                         file.flush()
+                        assert digest==expected[i],('reference pixel mismatch',b,p,i)
                         assert ref.setdefault(i,pixels)==pixels,(b,p,i)
                         if p==3 and i==16 and b==0:
                             pg.image.save(d.screen,str(folder/'benchmark.png'))

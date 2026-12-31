@@ -25,15 +25,32 @@ class Link:
         if len(head)!=16:raise TimeoutError('missing USB header')
         magic,seq,n,code=struct.unpack('<4sIII',head)
         if magic!=b'IOT2' or seq!=self.seq or n>W*H:raise IOError('USB frame sequence')
-        raw=s.read(n+4)
-        if len(raw)!=n+4 or zlib.crc32(head+raw[:-4])!=int.from_bytes(raw[-4:],'little'):
-            raise IOError(f'USB checksum or length {len(raw)} of {n+4}')
+        if op==3 and n==0 and code==0x35545342:
+            bands=[]
+            crc=zlib.crc32(head)
+            for _ in range(9):
+                header=s.read(2)
+                size=int.from_bytes(header,'little')
+                if len(header)!=2 or not 0<size<=W*H//9:raise IOError(('band header',len(bands),header.hex(),s.in_waiting))
+                chunk=s.read(size)
+                if len(chunk)!=size:raise IOError('short band')
+                crc=zlib.crc32(chunk,zlib.crc32(header,crc))
+                bands.append(chunk)
+            end=s.read(8)
+            if len(end)!=8 or zlib.crc32(end[:4],crc)!=int.from_bytes(end[4:],'little'):
+                raise IOError('band checksum')
+            code=int.from_bytes(end[:4],'little')
+            raw=None
+        else:
+            raw=s.read(n+4)
+            if len(raw)!=n+4 or zlib.crc32(head+raw[:-4])!=int.from_bytes(raw[-4:],'little'):
+                raise IOError(f'USB checksum or length {len(raw)} of {n+4}')
         if op==3:
             extra=s.read(24)
             if len(extra)!=24 or struct.unpack('<4sIIII',extra[:20])!=(b'IOT2',self.seq,4,2,self.digest) or zlib.crc32(extra[:-4])!=int.from_bytes(extra[-4:],'little'):
                 raise IOError('world fence')
         if op==2:self.digest=int.from_bytes(raw[:-4],'little')
-        return code,raw[:-4]
+        return code,bands if raw is None else raw[:-4]
     def reset(self):
         for _ in range(5):
             self.s.reset_input_buffer()
@@ -47,6 +64,25 @@ class Link:
         raise IOError('No game firmware response. Close other serial programs and run Install.cmd.')
     def render(self,pose,i,p):
         code,raw=self.request(3,struct.pack('<5fii',*pose,i,p))
+        if isinstance(raw,list):
+            pixels=bytearray()
+            band_size=W*H//(9*p)
+            for part in raw:
+                if len(part)==band_size:
+                    pixels.extend(part)
+                    continue
+                offset=len(pixels)
+                j=0
+                color=0
+                while j<len(part):
+                    count=part[j];j+=1
+                    if count&128:color^=1
+                    else:
+                        if j==len(part):raise IOError('band color')
+                        color=part[j];j+=1
+                    pixels.extend(bytes([color])*(count&127))
+                if len(pixels)-offset!=band_size:raise IOError('bad band length')
+            return np.frombuffer(pixels,np.uint8).reshape(-1,W),code,66+sum(map(len,raw))
         a=np.frombuffer(raw,np.uint8)
         if code&1:a=np.repeat(a[1::2],a[::2])
         if len(a)!=H*W//p:raise IOError('incomplete tile')

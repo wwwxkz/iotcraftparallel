@@ -17,12 +17,16 @@ def check(folder):
     if baseline:
         assert digest(folder/'SHA256SUMS')=='29db35b3b8e6788286d9a59d110267d5c2a25d19f3fbbc91e11b9b128530bc40'
         assert m['firmware']=='fffbaed3ef952143151a3fa5186453f60181dc997ccff6d7d2fac2fc0e2d9f5e'
-    assert m['template']==digest(root.parent/'desktop-client/scripts/world_templates/medieval.txt')
+    template=(root.parent/'desktop-client/scripts/world_templates/medieval.txt').read_bytes().replace(b'\r\n',b'\n')
+    assert m['template'] in [hashlib.sha256(b).hexdigest() for b in (template,template.replace(b'\n',b'\r\n'))]
+    with (root/'runs/20261231T161727396529Z/frames.csv').open() as f:
+        expected={int(r['frame']):r['sha256'] for r in csv.DictReader(f)}
     for name,h in ([] if baseline else m['sources'].items()):
         assert h==digest(root/('src/main.cpp' if name=='main.cpp' else name)),name
     data=list(csv.DictReader((folder/'frames.csv').open()))
     assert [(int(r['round']),int(r['p']),int(r['frame'])) for r in data]==[(b,p,i) for b,order in enumerate(m['order']) for p in order for i in range(-5,90)]
     for r in data:
+        assert expected[int(r['frame'])]==r['sha256']
         times=list(map(int,r['worker_us'].split()))
         assert len(times)==int(r['p']) and min(times)>0 and max(times)*1000<int(r['elapsed_ns'])
     for i in range(-5,90):

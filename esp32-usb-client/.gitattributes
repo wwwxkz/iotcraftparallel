@@ -3,3 +3,4 @@ runs/** -text
 src/** -text
 platformio.ini -text
 *.cmd text eol=crlf
+runs/** whitespace=cr-at-eol
