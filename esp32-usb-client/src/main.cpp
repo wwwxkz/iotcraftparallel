@@ -4,11 +4,37 @@
 
 constexpr int W=192,H=108,D=88,Y=16,S=D+2;
 static int highest;
-struct Bounds {int left=D,right=-1,nearZ=D,farZ=-1;};
-static Bounds bounds[Y];
-static float nearPlane[Y],farPlane[Y];
-static uint32_t worldCrc;
 static uint8_t *world[Y],*pixels,*packed;
+struct Bounds {int left=D,right=-1,nearZ=D,farZ=-1;};
+// Merge occupied horizontal runs over successive rows. If a layer is
+// more complex than the fixed budget, a full-map bound is always safe.
+constexpr int CAP=24;
+struct Plane {float near,far,left,right;};
+static Bounds boxes[Y][CAP];
+static Plane views[Y][CAP];
+static int count[Y];
+static void indexLayer(int y){
+  int &n=count[y];n=0;
+  for(int z=0;z<D;z++){
+    auto row=world[y]+(z+1)*S+1;
+    for(int x=0;x<D;){
+      if(!row[x]){++x;continue;}
+      int lo=x;
+      while(x<D&&row[x])++x;
+      int k=0;
+      for(;k<n;k++){
+        auto &box=boxes[y][k];
+        if(box.left==lo&&box.right==x-1&&box.farZ==z-1){box.farZ=z;break;}
+      }
+      if(k==n){
+        if(n==CAP){boxes[y][0]={0,D-1,0,D-1};n=1;return;}
+        boxes[y][n++]={lo,x-1,z,z};
+      }
+    }
+  }
+}
+static uint32_t worldCrc;
+
 static TaskHandle_t worker;
 static SemaphoreHandle_t done;
 static uint8_t body[4096];
@@ -16,16 +42,17 @@ struct __attribute__((packed)) Header {uint32_t magic,id,len,op;};
 struct Camera {float x,y,z,yaw,pitch;int rank,size;};
 static Camera c;
 static float sx,cx,sy,cy;
-// Outer bounds, including a full voxel of slack for Q13 rounding.
-// At t<=64 a ray with |component|<1.45 takes <95 steps on one
-// axis: truncating each step by <1/8192 shifts it by <0.018 cells.
+// Expand both horizontal axes. At range 64 the Q13 crossing
+// truncation is below .018 voxel per axis, including boundary ties.
 static void project(){
-  for(int y=0;y<=highest;y++){
-    const auto& b=bounds[y];
-    float x0=(b.left-c.x)*sx,x1=(b.right+1-c.x)*sx;
-    float z0=(c.z-b.farZ-1)*cx,z1=(c.z-b.nearZ)*cx;
-    nearPlane[y]=std::min(x0,x1)+std::min(z0,z1)-1.f;
-    farPlane[y]=std::max(x0,x1)+std::max(z0,z1)+1.f;
+  for(int y=0;y<=highest;y++)for(int k=0;k<count[y];k++){
+    const auto& b=boxes[y][k];
+    float x=b.left-c.x,z=b.nearZ-c.z,w=b.right+1-c.x,d=b.farZ+1-c.z;
+    views[y][k]={
+      fminf(x*sx,w*sx)-fmaxf(z*cx,d*cx)-.10f,
+      fmaxf(x*sx,w*sx)-fminf(z*cx,d*cx)+.10f,
+      fminf(x*cx,w*cx)+fminf(z*sx,d*sx)-.10f,
+      fmaxf(x*cx,w*cx)+fmaxf(z*sx,d*sx)+.10f};
   }
 }
 static int rows;
@@ -76,31 +103,61 @@ static inline __attribute__((always_inline)) void render(int lane,int firstRow){
     const int step=dy>=0?1:-1;
     const int b=int(8192.f/fmaxf(fabsf(dy),0.00002f));
     int first=(step>0?y+1-c.y:c.y-y)*b;
-    int skip=0,entry=0;
-    // All columns have the same vertical crossings and forward
-    // component. Reject layers outside this row's projected interval.
-    bool possible=false;
-    while(unsigned(y)<Y && entry<=64*8192){
-      if(y<=highest && bounds[y].right>=0){
-        float lo=entry*(forward/8192.f),hi=std::min(first,64*8192)*(forward/8192.f);
-        if(std::max(lo,hi)>=nearPlane[y] && std::min(lo,hi)<=farPlane[y]){
-          possible=true;
-          skip=entry;
-          if(forward>0.05f && lo<nearPlane[y])
-            skip=std::max(entry,int(nearPlane[y]*(8192.f/forward)));
-          // Replay entry and its ties when starting at a layer boundary.
-          if(skip==entry && y!=int(c.y)){y-=step;first=entry;}
-          break;
+    constexpr int TILE=8,N=W/TILE,LIMIT=64*8192;
+    struct Start {int y,v,skip;};
+    Start start[N];
+    int entry=0;
+    // Walk layers in crossing order. Each tile saves its first possible
+    // occupied interval. It still renders all of its rays independently.
+    uint32_t pending=(1u<<N)-1;
+    while(pending && unsigned(y)<Y && entry<=LIMIT){
+      float lo=entry*(forward/8192.f),hi=std::min(first,LIMIT)*(forward/8192.f);
+      float low=fminf(lo,hi),high=fmaxf(lo,hi);
+      float nearT=entry/8192.f,farT=std::min(first,LIMIT)/8192.f;
+      uint32_t active=0;
+      for(int k=0;k<count[y];k++){
+        const auto& box=views[y][k];
+        if(high<box.near||low>box.far)continue;
+        // Conservative horizontal projection. A box crossing the camera
+        // plane may cover the entire row.
+        float minT=nearT,maxT=farT;
+        if(forward>.05f){
+          minT=fmaxf(minT,box.near/forward);
+          maxT=fminf(maxT,box.far/forward);
+        }
+        int left=0,right=N-1;
+        if(maxT>.00001f){
+          if(box.left>0)left=std::min(N,std::max(0,int((94.f+111.f*box.left/maxT)/TILE)));
+          else if(minT>.01f)left=std::max(0,int((94.f+111.f*box.left/minT)/TILE));
+          if(box.right<0)right=std::max(-1,int((97.f+111.f*box.right/maxT)/TILE));
+          else if(minT>.01f)right=std::min(N-1,int((97.f+111.f*box.right/minT)/TILE));
+        }
+        if(right<left)continue;
+        uint32_t mask=(((1u<<(right+1))-1)^((1u<<left)-1))&pending;
+        int skip=std::max(entry,int(minT*8192));
+        while(mask){
+          int bit=__builtin_ctz(mask);mask&=mask-1;
+          auto& a=start[bit];
+          if(!(active&(1u<<bit))||a.skip>skip){
+            bool replay=skip==entry&&y!=int(c.y);
+            a={replay?y-step:y,replay?entry:first,skip};
+          }
+          active|=1u<<bit;
         }
       }
+      pending&=~active;
       entry=first;
-      if(entry>64*8192)break;
+      if(entry>LIMIT)break;
       first+=b;y+=step;
     }
-    if(!possible){memset(pixels+(firstRow+row)*W,0,W);continue;}
-    for(int col=0;col<W;col++){
-      float u=(col-95.5f)/111.f;
-      pixels[(firstRow+row)*W+col]=ray(forward*sx+u*cx,dy,-forward*cx+u*sx,b,first,y,skip);
+    auto line=pixels+(firstRow+row)*W;
+    for(int t=0;t<N;t++){
+      if(pending&(1u<<t)){memset(line+t*TILE,0,TILE);continue;}
+      auto a=start[t];
+      for(int col=t*TILE;col<(t+1)*TILE;col++){
+        float u=(col-95.5f)/111.f;
+        line[col]=ray(forward*sx+u*cx,dy,-forward*cx+u*sx,b,a.v,a.y,a.skip);
+      }
     }
   }
 }
@@ -133,8 +190,8 @@ void setup(){
   Serial.printf("IOT2 ready %lu\n",ESP.getFreeHeap());
 }
 void loop(){
-  if(!Serial.available()){delay(1);return;}
-  if(Serial.read()!=0x49)return;
+  uint8_t firstByte;
+  if(Serial.readBytes(&firstByte,1)!=1||firstByte!=0x49)return;
   Header h{};h.magic=0x49;
   if(Serial.readBytes((uint8_t*)&h+1,15)!=15||h.magic!=0x32544f49||h.len>sizeof body)return;
   uint32_t check;
@@ -144,7 +201,7 @@ void loop(){
   if(fault){reply(h.id,255,&fault,4);return;}
   if(h.op==1){
     highest=0;worldCrc=0;
-    for(auto& b:bounds)b=Bounds{};
+    memset(count,0,sizeof count);
     for(auto p:world){
       memset(p,255,S*S);
       for(int z=1;z<=D;z++)memset(p+z*S+1,0,D);
@@ -157,15 +214,11 @@ void loop(){
       if(q[6]>7||!inside(q[0],q[1],q[2])||!inside(q[3],q[4],q[5]))return;
       if(q[6])highest=std::max(highest,int(q[4]));
       for(int y=q[1];y<=q[4];y++){
-        if(q[6]){
-          auto& b=bounds[y];
-          b.left=std::min<int>(b.left,q[0]);b.right=std::max<int>(b.right,q[3]);
-          b.nearZ=std::min<int>(b.nearZ,q[2]);b.farZ=std::max<int>(b.farZ,q[5]);
-        }
         for(int z=q[2];z<=q[5];z++)
         for(int x=q[0];x<=q[3];x++)world[y][(z+1)*S+x+1]=q[6];
       }
     }
+    if(h.len)for(int y=0;y<=highest;y++)indexLayer(y);
     if(h.len || !worldCrc){
       worldCrc=0;
       for(auto p:world)for(int z=1;z<=D;z++)worldCrc=crc(p+z*S+1,D,worldCrc);
@@ -208,6 +261,6 @@ void loop(){
     running=crc(&duration,4,running);
     Serial.write((uint8_t*)&duration,4);
     Serial.write((uint8_t*)&running,4);
-    Serial.flush();delay(1);
+    Serial.flush();delayMicroseconds(280);
   }
 }
