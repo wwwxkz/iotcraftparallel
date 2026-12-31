@@ -4,6 +4,18 @@ import numpy as np
 ROOT=Path(__file__).resolve().parent
 W,H,D,Y=192,108,88,16
 class Link:
+    decoder = None
+    flags = 0
+    count = 9
+
+    def configure(self, flags, count):
+        if self.decoder is None or count not in (3, 6, 9, 18):
+            raise ValueError('Experimental mode requires a native decoder and valid band count')
+        payload = struct.pack('<ii', flags, count)
+        if self.request(4, payload) != (4, payload):
+            raise IOError('Firmware configuration mismatch')
+        self.flags, self.count = flags, count
+
     def __init__(self,port):
         self.seq=0
         self.s=s=serial.Serial(None,921600,timeout=.5,write_timeout=1)
@@ -17,7 +29,7 @@ class Link:
         msg=struct.pack('<4sIII',b'IOT2',self.seq,len(data),op)+data
         payload=msg+struct.pack('<I',zlib.crc32(msg))
         # A second reply flushes full USB packets on the CP210x driver.
-        if op==3:
+        if op==3 and not self.flags & 8:
             fence=struct.pack('<4sIII',b'IOT2',self.seq,0,2)
             payload+=fence+struct.pack('<I',zlib.crc32(fence))
         s.write(payload)
@@ -35,23 +47,29 @@ class Link:
             # Read through the next header and prefetch bytes that must
             # follow it. Do not assume a serial read is a frame boundary.
             cursor=0
-            for index in range(9):
+            for index in range(self.count):
                 offset=cursor
                 size=int.from_bytes(buf[offset:offset+2],'little')
-                if not 0<size<=W*H//9:raise IOError('band header')
+                if self.flags & 4:
+                    size &= 0x7fff
+                if not 0<size<=W*H//self.count:raise IOError('band header')
                 cursor=offset+2+size
-                minimum=cursor+(8-index)*2+32
+                minimum=cursor+(self.count-1-index)*2+32
                 if len(buf)<minimum:
                     buf+=s.read(minimum-len(buf))
                     if len(buf)<minimum:raise IOError('short band')
-                bands.append(buf[offset+2:cursor])
+                if not paired or self.decoder is None:
+                    bands.append(buf[offset+2:cursor])
             crc=zlib.crc32(buf[:cursor],zlib.crc32(head))
             end=buf[cursor:cursor+8]
             extra=buf[cursor+8:]
             if len(end)!=8 or zlib.crc32(end[:4],crc)!=int.from_bytes(end[4:],'little'):
                 raise IOError('band checksum')
             code=int.from_bytes(end[:4],'little')
-            if paired:code=-code
+            if paired:
+                code=-code
+                if self.decoder is not None:
+                    self.wire = buf[:cursor]
             raw=None
         else:
             body=buf+s.read(n+4+(24 if op==3 else 0)-len(buf))
@@ -78,8 +96,15 @@ class Link:
     def render(self,pose,i,p):
         code,raw=self.request(3,struct.pack('<5fii',*pose,i,p))
         if isinstance(raw,list):
+            band_size=W*H//(self.count*p)
+            if code < 0 and self.decoder is not None:
+                image = np.empty((H//p, W), np.uint8)
+                status = self.decoder.unpack(self.wire, len(self.wire), image.ctypes.data,
+                                             self.count, band_size)
+                if status:
+                    raise IOError(f'Invalid native band stream ({status})')
+                return image, abs(code), 48 + len(self.wire)
             pixels=bytearray()
-            band_size=W*H//(9*p)
             paired=code<0
             for part in (reversed(raw) if paired else raw):
                 if len(part)==band_size:
@@ -118,6 +143,7 @@ class Link:
         if len(a)!=H*W//p:raise IOError('incomplete tile')
         return a.reshape(-1,W),code>>1,len(raw)+44
 class Fleet:
+    configuration = None
     def __init__(self):
         self.links=[]
         self.pool=cf.ThreadPoolExecutor(3)
@@ -126,6 +152,9 @@ class Fleet:
             for s in ports:self.links.append(Link(s))
             time.sleep(.8)
             self.free=list(self.pool.map(Link.reset,self.links))
+            if self.configuration:
+                for link in self.links:
+                    link.configure(*self.configuration)
         except BaseException:
             self.close()
             raise

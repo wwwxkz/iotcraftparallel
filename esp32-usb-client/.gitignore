@@ -4,3 +4,8 @@ __pycache__/
 saves/
 private/
 *.log
+native/tree.h
+native/*.dll
+native/*.pdb
+native/*.lib
+native/*.obj

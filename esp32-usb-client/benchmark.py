@@ -47,6 +47,17 @@ def run():
             python=platform.python_version(),pygame=pg.version.ver,numpy=np.__version__,driver=pg.display.get_driver(),
             template=sha(template.read_bytes()),order=orders,screen=[960,540],render=[192,108],cores=2,
             sources={p.name:sha(p.read_bytes()) for p in [*ROOT.glob('*.py'),ROOT/'src/main.cpp',ROOT/'platformio.ini']})
+        if fleet.links[0].decoder is not None:
+            meta['decoder'] = 'native'
+            meta['decoder_sha256'] = sha(Path(fleet.links[0].decoder._name).read_bytes())
+            for source in (ROOT/'native/decode.c', ROOT/'native/codes.json'):
+                meta['sources'][source.relative_to(ROOT).as_posix()] = sha(source.read_bytes())
+        if fleet.configuration:
+            del meta['sources']['main.cpp'], meta['sources']['platformio.ini']
+            for name in ('experimental/src/main.cpp', 'experimental/src/table.h', 'experimental/platformio.ini'):
+                meta['sources'][name] = sha((ROOT/name).read_bytes())
+            meta['configuration'] = fleet.configuration
+            meta['firmware'] = 'experimental-unverified'
         assert meta['driver']!='dummy'
         (folder/'manifest.json').write_text(json.dumps(meta,indent=2))
         with (ROOT/'runs/20261231T161727396529Z/frames.csv').open() as original:

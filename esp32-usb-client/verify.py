@@ -29,6 +29,15 @@ def check(folder):
         assert digest(folder/'SHA256SUMS')=='2948cf83e8003908d1bd8910465acc502be11c8bc06fc8c1f77dc6885750c9b8'
         assert m['firmware']=='dfa1dd54718f27add1b32e64d36a7fb3b3a1ff6a47faab3217375d56a4e6dfdd'
         baseline=True
+    # The last two runs before native decoding used revision 9149dc2's sources.
+    archived = {
+        '20261231T170015295691Z': 'b660e5f51081c938e777b1070ee37e241dd38ce7d3857b53f5ec54ae113677c7',
+        '20261231T170137851448Z': 'f74733d5989af48adc2c62a00297b3749d11b5237b3b35de518a4a2a08bba1a4',
+    }
+    if folder.name in archived:
+        assert digest(folder/'SHA256SUMS') == archived[folder.name]
+        assert m['firmware'] == 'dfa1dd54718f27add1b32e64d36a7fb3b3a1ff6a47faab3217375d56a4e6dfdd'
+        baseline = True
     template=(root.parent/'desktop-client/scripts/world_templates/medieval.txt').read_bytes().replace(b'\r\n',b'\n')
     assert m['template'] in [hashlib.sha256(b).hexdigest() for b in (template,template.replace(b'\n',b'\r\n'))]
     with (root/'runs/20261231T161727396529Z/frames.csv').open() as f:

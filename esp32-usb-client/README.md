@@ -46,3 +46,13 @@ The default is exactly three CP210x bridges. To specify the order use `Install.c
 The game is already installed on these boards. Play and Benchmark use the local Python 3.12 environment in .venv. To recreate the host environment, use `py -3.12 -m venv .venv` and `.venv\Scripts\python.exe -m pip install -r requirements.txt`. The local port map is private. Keep this clone in the current workspace.
 
 **Restore-V1.cmd** reinstalls the prior app and verifies the original bytes after hardware reset. **Install.cmd** switches back to the pinned game firmware. Both require the existing study environment, archived images, physical identity map and backups. The guard refuses unexpected images. Do not run older study flash tools while the game is installed. The guard uses the shared board markers and a separate game extent history. Restore V1 before another study campaign. Build sources with the study Python and `-m platformio run -j 4` here. Rebuilding alone does not change the archived pinned image or deploy it.
+
+## Optional native decoder on Windows
+
+Run **Play-Native.cmd** at the repository root with the usual three provisioned boards. It uses the same game firmware as Play.cmd. It builds the decoder locally with Zig 0.13.0 on first launch, so allow time and network access for the compiler package. Regular Play.cmd keeps the Python decoder. Neither launcher requests a firmware upload.
+
+- Play-Native.cmd medieval --boards 3 starts the game.
+- Play-Native.cmd --benchmark runs the same rotating 1/2/3-board benchmark.
+- Play-Native.cmd --smoke and Play-Native.cmd --compare exercise gameplay and independent views.
+
+The separate experimental PlatformIO project in experimental/ contains the six-band study firmware. It is not installed by the normal setup. Only use --experimental with that firmware already verified on all boards. This sends configuration 911 with six bands. Do not mix the two firmware versions. The native decoder uses the matching fixed codebook in native/codes.json. Generated binaries and serial mappings stay local.

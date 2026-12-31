@@ -26,3 +26,9 @@ The tile experiment (165522 UTC) groups horizontal occupancy runs into at most 2
 The paired experiment (165857) streams bottom bands first, precomputes the tone bit at map update and packs two successive short tone changes into one byte. The PC reuses its SDL palette and surface. Reduced volume coincided with worse ABC performance. The final receiver batches reads through guaranteed subsequent fields without changing the device image. Runs 170015 and 170137 shared this code, with a guarded reset and new host process before the second. All indexed frames matched the original by position. Divide total frames by total timed seconds for FPS. Compute p95 over the combined latency samples.
 
 For development diagnostics only, run profile_worker.py with a new CSV filename. It checks full frames and rank-zero stripes on A without a display. The normal benchmark requires three connected boards.
+
+## Native execution
+
+The native path keeps both CRC checks and expands the paired stream directly into the rank buffer. Run Play-Native.cmd --benchmark from the repository root and use verify.py on the resulting run. The manifest includes the DLL digest and decoder sources. The two archived 170015 and 170137 sessions are pinned by the SHA-256 of their original file inventories since they predate this change. New sessions compare current source hashes.
+
+The separate experimental target implements layer-distance skipping, a lateral coordinate table, static prefix coding, a compact verified fence, tunable tile width, band count and UART timeout. Its selected mode uses flags 911 and six bands. An experimental benchmark records the configuration and the experimental sources. Verify device identity and image separately before attributing a run to any firmware build.
