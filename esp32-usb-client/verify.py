@@ -21,6 +21,10 @@ def check(folder):
         assert digest(folder/'SHA256SUMS')=='a4f8763c3918539f6198bd6423e677b629883c4285f28cc38e94baba1751e511'
         assert m['firmware']=='28a9a8946a7f32f5d92b45afd80f0965e0c36a356bc15db6e7a950d61b1d1b99'
         baseline=True
+    if folder.name=='20261231T165522387542Z':
+        assert digest(folder/'SHA256SUMS')=='77207c3bac35b2e214cbbccb64fecdf43e9c26a9a292622b8bdcc2c31577d8aa'
+        assert m['firmware']=='1cd19297127fc8ae79ae0245273b5317298525d50e7b984b2bd2db5ff8ebd099'
+        baseline=True
     template=(root.parent/'desktop-client/scripts/world_templates/medieval.txt').read_bytes().replace(b'\r\n',b'\n')
     assert m['template'] in [hashlib.sha256(b).hexdigest() for b in (template,template.replace(b'\n',b'\r\n'))]
     with (root/'runs/20261231T161727396529Z/frames.csv').open() as f:

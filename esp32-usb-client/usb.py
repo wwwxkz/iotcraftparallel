@@ -25,7 +25,8 @@ class Link:
         if len(head)!=16:raise TimeoutError('missing USB header')
         magic,seq,n,code=struct.unpack('<4sIII',head)
         if magic!=b'IOT2' or seq!=self.seq or n>W*H:raise IOError('USB frame sequence')
-        if op==3 and n==0 and code==0x35545342:
+        if op==3 and n==0 and code in (0x35545342,0x36545342):
+            paired=code==0x36545342
             bands=[]
             crc=zlib.crc32(head)
             for _ in range(9):
@@ -40,6 +41,7 @@ class Link:
             if len(end)!=8 or zlib.crc32(end[:4],crc)!=int.from_bytes(end[4:],'little'):
                 raise IOError('band checksum')
             code=int.from_bytes(end[:4],'little')
+            if paired:code=-code
             raw=None
         else:
             raw=s.read(n+4)
@@ -67,7 +69,8 @@ class Link:
         if isinstance(raw,list):
             pixels=bytearray()
             band_size=W*H//(9*p)
-            for part in raw:
+            paired=code<0
+            for part in (reversed(raw) if paired else raw):
                 if len(part)==band_size:
                     pixels.extend(part)
                     continue
@@ -76,13 +79,29 @@ class Link:
                 color=0
                 while j<len(part):
                     count=part[j];j+=1
+                    if paired:
+                        if count>=112:
+                            first,second=divmod(count-112,12)
+                            pixels.extend(bytes([color^1])*(first+1))
+                            pixels.extend(bytes([color])*(second+1))
+                            continue
+                        if count>=64:
+                            color^=1;count-=63
+                        else:
+                            if not count:
+                                if j+2>=len(part):raise IOError('long run')
+                                count=part[j]+256*part[j+1];j+=2
+                            if j==len(part) or not 0<count<=band_size:raise IOError('literal run')
+                            color=part[j];j+=1
+                        pixels.extend(bytes([color])*count)
+                        continue
                     if count&128:color^=1
                     else:
                         if j==len(part):raise IOError('band color')
                         color=part[j];j+=1
                     pixels.extend(bytes([color])*(count&127))
                 if len(pixels)-offset!=band_size:raise IOError('bad band length')
-            return np.frombuffer(pixels,np.uint8).reshape(-1,W),code,66+sum(map(len,raw))
+            return np.frombuffer(pixels,np.uint8).reshape(-1,W),abs(code),66+sum(map(len,raw))
         a=np.frombuffer(raw,np.uint8)
         if code&1:a=np.repeat(a[1::2],a[::2])
         if len(a)!=H*W//p:raise IOError('incomplete tile')

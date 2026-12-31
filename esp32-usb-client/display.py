@@ -24,6 +24,13 @@ class Display:
         pg.display.set_caption('IoTCraft   /   USB Creative')
         self.screen=pg.display.set_mode((960,540))
         self.pal=palette()
+        # Prepare the same palette and sky gradient directly in SDL's native format.
+        self.plane=pg.Surface((W,H)).convert()
+        self.native=np.array([self.plane.map_rgb(tuple(row)) for row in self.pal],np.uint32)
+        gradient=np.array([85,165,230])+(np.arange(H+1)[:,None]/H)*np.array([140,78,19])
+        self.gradient=np.array([self.plane.map_rgb(tuple(row)) for row in gradient.astype(np.uint8)],np.uint32)
+        self.ys=np.arange(H)
+        self.frame=np.empty((H,W),np.uint32)
         self.font=pg.font.SysFont('Consolas',16,bold=True)
         self.small=pg.font.SysFont('Consolas',14,bold=True)
         self.big=pg.font.SysFont('Consolas',27,bold=True)
@@ -36,11 +43,11 @@ class Display:
         self.screen.blit((font or self.font).render(s,True,color),(x,y))
     def draw(self,img,w,p,fps,slot=1,note='',captured=True):
         surf=self.screen
-        rgb=self.pal[img]
-        top=np.clip(np.arange(H)[:,None]+int(w.player[4]*85),0,H)
-        sky=np.array([85,165,230])+(top/H)*np.array([140,78,19])
-        np.copyto(rgb,sky.astype(np.uint8)[:,None,:],where=(img==0)[:,:,None])
-        pg.transform.scale(pg.image.frombuffer(rgb,(W,H),'RGB').convert(),surf.get_size(),surf)
+        np.take(self.native,img,out=self.frame,mode='clip')
+        top=np.clip(self.ys+int(w.player[4]*85),0,H)
+        np.copyto(self.frame,self.gradient[top,None],where=img==0)
+        pg.surfarray.blit_array(self.plane,self.frame.T)
+        pg.transform.scale(self.plane,surf.get_size(),surf)
         if self.hud:
             self.panel((16,16,283,33))
             self.label('IoTCraft',28,23,GOLD)

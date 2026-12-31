@@ -90,9 +90,7 @@ static inline uint8_t ray(float dx,float dy,float dz,int b,int v,int y,int skip)
     if(!material)continue;
     if(material==255||t>64*8192)return 0;
     int fog=std::min(3,t/(8192*12));
-    int hitX=offset%S-1,hitZ=offset/S-1;
-    int tone=(hitX ^ y ^ hitZ ^ (hitX>>1) ^ (hitZ>>1))&1;
-    return material*32+face*8+fog*2+tone;
+    return material+face*8+fog*2;
   }
 }
 static inline __attribute__((always_inline)) void render(int lane,int firstRow){
@@ -165,7 +163,7 @@ static void task(void*){
   for(;;){
     ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
     for(int band=0;band<BANDS;band++){
-      render(1,band*rows);
+      render(1,(BANDS-1-band)*rows);
       __atomic_store_n(&completed,band+1,__ATOMIC_RELEASE);
     }
     xSemaphoreGive(done);
@@ -183,7 +181,7 @@ void setup(){
   Serial.setTxBufferSize(8192);Serial.setRxBufferSize(8192);Serial.begin(921600);Serial.setTimeout(500);
 
   pixels=(uint8_t*)malloc(W*H);
-  packed=(uint8_t*)malloc(W*H/BANDS+2);
+  packed=(uint8_t*)malloc(W*H/BANDS+4);
   for(auto &p:world)p=(uint8_t*)malloc(S*S);
   done=xSemaphoreCreateBinary();
   xTaskCreatePinnedToCore(task,"alternate",4096,nullptr,1,&worker,0);
@@ -215,13 +213,20 @@ void loop(){
       if(q[6])highest=std::max(highest,int(q[4]));
       for(int y=q[1];y<=q[4];y++){
         for(int z=q[2];z<=q[5];z++)
-        for(int x=q[0];x<=q[3];x++)world[y][(z+1)*S+x+1]=q[6];
+        for(int x=q[0];x<=q[3];x++){
+          int tone=(x ^ y ^ z ^ (x>>1) ^ (z>>1))&1;
+          world[y][(z+1)*S+x+1]=q[6]?q[6]*32+tone:0;
+        }
       }
     }
     if(h.len)for(int y=0;y<=highest;y++)indexLayer(y);
     if(h.len || !worldCrc){
       worldCrc=0;
-      for(auto p:world)for(int z=1;z<=D;z++)worldCrc=crc(p+z*S+1,D,worldCrc);
+      uint8_t material[D];
+      for(auto p:world)for(int z=1;z<=D;z++){
+        for(int x=0;x<D;x++)material[x]=p[z*S+1+x]>>5;
+        worldCrc=crc(material,D,worldCrc);
+      }
     }
     reply(h.id,2,&worldCrc,4);
   }else if(h.op==3&&h.len==sizeof c){
@@ -232,22 +237,36 @@ void loop(){
     sx=sinf(c.yaw);cx=cosf(c.yaw);sy=sinf(c.pitch);cy=cosf(c.pitch);project();
     // Stream while the UART drains the preceding band. One CRC covers
     // the header, all nine length-prefixed bands, and the worker timer.
-    Header outHead{0x32544f49,h.id,0,0x35545342};
+    Header outHead{0x32544f49,h.id,0,0x36545342};
     uint32_t running=crc(&outHead,sizeof outHead);
     Serial.write((uint8_t*)&outHead,sizeof outHead);
     __atomic_store_n(&completed,0,__ATOMIC_RELEASE);
     xTaskNotifyGive(worker);
     for(int band=0;band<BANDS;band++){
-      render(0,band*rows);
+      render(0,(BANDS-1-band)*rows);
       while(__atomic_load_n(&completed,__ATOMIC_ACQUIRE)<=band)taskYIELD();
-      auto block=pixels+band*rows*W;
-      int n=rows*W,out=0;
+      auto block=pixels+(BANDS-1-band)*rows*W;
+      // Foreground first. One token may encode two short tone changes.
+      int n=rows*W,out=0,prior=0;
       for(int a=0;a<n&&out<n;){
         int last=a+1;
-        while(last<n&&last-a<127&&block[last]==block[a])last++;
-        // Adjacent blocks often differ only in their tone bit.
-        if(a && (block[a]^block[a-1])==1)packed[out++]=128+(last-a);
-        else {packed[out++]=last-a;packed[out++]=block[a];}
+        while(last<n&&block[last]==block[a])last++;
+        int length=last-a;
+        if(a && (block[a]^block[a-1])==1 && length<=48){
+          if(prior && length<=12){
+            packed[out-1]=112+12*(prior-1)+length-1;
+            prior=0;
+          }else{
+            packed[out++]=63+length;
+            prior=length<=12?length:0;
+          }
+        }else{
+          prior=0;
+          if(length>63){
+            packed[out++]=0;packed[out++]=length;packed[out++]=length>>8;
+          }else packed[out++]=length;
+          packed[out++]=block[a];
+        }
         a=last;
       }
       uint16_t len=std::min(out,n);
