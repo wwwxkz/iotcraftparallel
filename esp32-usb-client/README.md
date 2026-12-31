@@ -1,8 +1,8 @@
 # IoTCraft USB creative client
 
-Double-click **Play.cmd** and click inside the game window. All three ESP32s should stay connected. Use **Q** to close it before benchmarking, restoring or opening any serial monitor. Press **Esc** to release the mouse without closing. The window starts with the mouse released.
+On a new machine [set up the boards](#setup-on-another-windows-pc) first. Double-click **Play.cmd** and click inside the game window. All three ESP32s should stay connected. Use **Q** to close it before benchmarking, restoring or opening any serial monitor. Press **Esc** to release the mouse without closing. The window starts with the mouse released.
 
-![Physical three-worker frame](runs/20261231T161727396529Z/game.png)
+![Physical three-worker frame](runs/20261231T163821046165Z/game.png)
 
 | Input | Action |
 |---|---|
@@ -21,17 +21,19 @@ Run `Play.cmd modern`, `Play.cmd default`, `Play.cmd creative` or `Play.cmd medi
 
 This is a creative-mode port in the IoTCraft clone at upstream c987559ee3f5e7e86d3b2049a60a169fd703717e. It reads the original desktop-client/scripts/world_templates text files, implements wall, place, tp and look, and uses the BlockType names and WorldSaveData fields in desktop-client/src. All seven materials are unlimited so give commands have no effect. The volume is x,z from −44 to 43 and y from 0 to 15. Out-of-range saves are rejected. It uses flight and a simple point collision test. Glass and water are opaque. The Bevy runtime, multiplayer, MQTT device management, and full desktop physics and inventory are outside the USB port.
 
-Each board holds the same voxel volume. A worker traces every p-th row of a 192 × 108 image and splits those rows across both cores. Each link returns shaded palette indices as raw bytes or run lengths. The PC handles input, targeting, edits, persistence, sky color, palette, nearest-neighbor enlargement to 960 × 540 and the HUD. It never substitutes a software renderer. F6 controls the number of active renderers while all three links remain open.
+Each board holds the same voxel volume. A worker traces every p-th row of a 192 × 108 image and splits those rows across both cores. Each link returns shaded palette indices as nine streamed bands using raw bytes or lossless run lengths. The PC handles input, targeting, edits, persistence, sky color, palette, nearest-neighbor enlargement to 960 × 540 and the HUD. It never substitutes a software renderer. F6 controls the number of active renderers while all three links remain open.
 
 ## Benchmark
 
-Close the game, double-click **Benchmark.cmd** and leave the window running through nine passes. Each run writes a fresh UTC folder in runs. `.venv\Scripts\python.exe verify.py` checks the original seals, rows, image hashes and timing calculations without hardware. `.venv\Scripts\python.exe smoke.py` checks the connected hardware and templates. See [methods](METHODS.md) and [raw timing data](runs/20261231T161727396529Z/frames.csv).
+Close the game, double-click **Benchmark.cmd** and leave the window running through nine passes. Each run writes a fresh UTC folder in runs. `.venv\Scripts\python.exe verify.py` checks the original seals, rows, image hashes and timing calculations without hardware. `.venv\Scripts\python.exe smoke.py` checks the connected hardware and templates. See [methods](METHODS.md), the [original run](runs/20261231T161727396529Z/summary.csv), [optimized run](runs/20261231T163821046165Z/summary.csv) and [per-frame records](runs/20261231T163821046165Z/frames.csv).
 
-| Workers | FPS | Relative rate | Median frame | p95 frame |
+| Workers | Original FPS | Optimized FPS | Gain at same board count | Optimized median / p95 |
 |---|---:|---:|---:|---:|
-| A | 5.48 | 1.00× | 188.20 ms | 244.76 ms |
-| AB | 10.24 | 1.87× | 100.92 ms | 128.86 ms |
-| ABC | 14.43 | 2.63× | 71.33 ms | 89.72 ms |
+| A | 5.48 | 21.26 | 3.88× | 46.34 / 59.28 ms |
+| AB | 10.24 | 36.47 | 3.56× | 26.97 / 33.69 ms |
+| ABC | 14.43 | 45.84 | 3.18× | 20.78 / 25.89 ms |
+
+Three optimized workers delivered 2.16 times the single-worker frame rate. These measurements include a USB retry in one measured ABC frame. Every indexed image matched the original run at 192 × 108. The desktop display remains 960 × 540. Each configuration includes 270 timed frames on one Windows host. A different view or machine can change the rate.
 
 ## Setup on another Windows PC
 
