@@ -58,6 +58,17 @@ def test():
             step()
         a, b = stats()
         assert a['hash'] == b['hash']
+        # A nearer lamp off-axis must not steal a click from the aimed one.
+        fixture.publish('devices/announce', json.dumps(dict(device_id='aimed', device_type='lamp',
+                        state='OFF', location=dict(x=0, y=6, z=-2))))
+        for _ in range(10):
+            step()
+        step(press=1 << 14)
+        for _ in range(8):
+            step()
+        assert ('home/aimed/light', b'ON') in observed
+        assert ('home/testlamp/light', b'OFF') not in observed
+        assert stats()[0]['edits'] == a['edits']
         for game in clients:
             game.image()
         print('MQTT two physical peers PASS')

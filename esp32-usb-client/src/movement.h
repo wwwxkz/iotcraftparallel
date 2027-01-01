@@ -102,6 +102,15 @@ static bool aim(Cell &hit,Cell &prev){
   }
   return false;
 }
+static bool overlaps(Cell v){
+  auto &p=g.pos;
+  return v.x<p.x+.3f&&v.x+1>p.x-.3f&&v.z<p.z+.3f&&v.z+1>p.z-.3f&&
+         v.y<p.y+.2f&&v.y+1>p.y-1.599f;
+}
+static Cell placement(Cell hit,Cell previous){
+  Cell top={hit.x,hit.y+1,hit.z};
+  return inside(top.x,top.y,top.z)&&!block(top)?top:previous;
+}
 static void publishEdit(Cell a,int m);
 static void interact(float dt){
   Cell hit,prev;
@@ -112,9 +121,8 @@ static void interact(float dt){
     if(found&&block(hit)==8&&nearBench()){page=BAG;pick=-1;return;}
     if(held.item==10||held.item==11){eat();return;}
     if(!found||!held.item||held.item>8){say("AIM AT A BLOCK AND HOLD MATERIAL");return;}
-    auto &p=g.pos;
-    if(prev.x<p.x+.3f&&prev.x+1>p.x-.3f&&prev.z<p.z+.3f&&prev.z+1>p.z-.3f&&
-       prev.y<p.y+.2f&&prev.y+1>p.y-1.599f){say("STEP BACK");return;}
+    prev=placement(hit,prev);
+    if(overlaps(prev)){say("STEP BACK");return;}
     int m=held.item;
     if(change(global(prev),m)){
       publishEdit(global(prev),m);

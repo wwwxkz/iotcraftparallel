@@ -191,24 +191,37 @@ static int closestDevice(){
   }
   return best;
 }
-static void deviceInput(){
-  if(!key(INTERACT)&&!key(MOVE_DEVICE))return;
-  int i=closestDevice();
+static int pointedDevice(){
+  const auto &p=g.pos;
+  float dx=sinf(p.yaw)*cosf(p.pitch),dy=sinf(p.pitch),dz=-cosf(p.yaw)*cosf(p.pitch);
+  int best=-1;float depth=8;
+  for(int i=0;i<12;i++)if(*devices[i].id){
+    Cell t=local(devices[i].at);
+    float x=t.x+.5f-p.x,y=t.y+.5f-p.y,z=t.z+.5f-p.z;
+    float along=x*dx+y*dy+z*dz;
+    if(along>=0&&along<depth&&x*x+y*y+z*z-along*along<=.49f){best=i;depth=along;}
+  }
+  return best;
+}
+static void deviceInput(int i){
   if(i<0){say("NO DEVICE WITHIN 8 BLOCKS");return;}
   auto &a=devices[i];char topic[90],payload[100];
   if(key(MOVE_DEVICE)){
     Cell hit,v;
     if(!aim(hit,v)){say("AIM AT A SURFACE");return;}
-    a.at=global(v);
+    a.at=global(placement(hit,v));
     snprintf(topic,sizeof topic,"home/%s/position/set",a.id);
     snprintf(payload,sizeof payload,"{\"x\":%d,\"y\":%d,\"z\":%d}",a.at.x,a.at.y,a.at.z);
   }else{
     if(a.kind==4){say(temperature);return;}
-    a.on=!a.on;
+    bool next=!a.on;
     snprintf(topic,sizeof topic,"home/%s/%s",a.id,a.kind==3?"door":"light");
-    strcpy(payload,a.kind==3?(a.on?"OPEN":"CLOSE"):(a.on?"ON":"OFF"));
+    strcpy(payload,a.kind==3?(next?"OPEN":"CLOSE"):(next?"ON":"OFF"));
   }
-  if(sendTopic(topic,payload)){dirty=true;say("DEVICE COMMAND SENT");}
+  if(sendTopic(topic,payload)){
+    if(!key(MOVE_DEVICE))a.on=!a.on;
+    dirty=true;say("DEVICE COMMAND SENT");
+  }else say("DEVICE SEND FAILED");
 }
 static void putActors(){
   for(auto list:{people,devices})for(int i=0;i<12;i++){

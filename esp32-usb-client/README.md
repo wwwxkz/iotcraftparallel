@@ -13,6 +13,12 @@ Press **Enter** on Wildlands. Survival is selected by default. Arrows cycle thro
 
 Wildlands has trees, berries and generated terrain. The bundled Medieval, Modern, Default and Creative maps use the desktop template materials and starting inventory commands. On these maps a bench costs four stone and two grass make two sticks. Creative mode is independent of the map.
 
+## Desktop interaction changes
+
+When a selected stack can target a block, a green wireframe marks it. Right-click prefers an empty top face and otherwise uses the preceding free cell along the ray. Press **M** to cycle between player-oriented, fixed-north and hidden maps. A wheel event advances one slot in its direction. Aim at a device and left-click to operate it. F also works, with a fallback to the nearest device.
+
+Press the **backquote** key during play to open the on-board console. Type a command and press Enter. Up recalls the previous command, Backspace edits it and Esc cancels. The boards interpret the text. Examples include `tp 501 40 -510`, `look 0 0`, `give stone 4`, `wall grass 500 38 -514 502 38 -511`, `place stone 501 40 -514`, `remove 501 40 -514`, `list`, `save 1` and `load 1`. Saving overwrites that slot on each board. Commands work in survival too, so avoid give and direct world edits for normal progression. Walls are offline only. See [the desktop parity audit](PARITY.md) for exact scope and gaps.
+
 ## Controls
 
 | Input | Action |
@@ -21,15 +27,15 @@ Wildlands has trees, berries and generated terrain. The bundled Medieval, Modern
 | Space | Jump or swim up |
 | F4 or double Space | Toggle flight. Space ascends, left Ctrl descends |
 | Left hold / right click | Mine / place, use bench or eat selected food |
-| 1–9 or wheel | Select a hotbar slot |
+| 1â€“9 or wheel | Select a hotbar slot |
 | E | Open or close pack. Click source and destination to move or swap. Right-click destination to split a stack |
 | G / Delete | Eat / discard one item of the selected type |
-| Tab / F1 / F2 / F3 | Map / help / HUD / position and edit count |
+| M or Tab / F1 / F2 / F3 | Map / help / HUD / position and edit count |
 | F6 | Cycle the number of renderers. All three still simulate and store saves |
 | Esc | Close pack or pause |
 | F5 / F9 | Save / load the selected slot |
 | L | From menu open saves, from pause return to menu |
-| F / V | Operate nearest connected device / move it to the aimed surface |
+| F / V | Operate pointed or nearest device / move it to the aimed surface |
 | Q or close window | Quit without saving |
 
 ## Persistent saves
@@ -40,9 +46,9 @@ Each board writes its own versioned, checksummed blob to the ESP32 NVS namespace
 
 ## What runs where
 
-All boards generate terrain, simulate identical inputs using the first board's time step, handle interactions, draw the HUD, compute lighting and generate the display palette. Both cores raycast alternating rows within each board's share of the 192 × 108 frame. The terminal checks USB packets, unpacks and interleaves rows, applies the supplied palette, enlarges to 960 × 540 and passes input. There is no desktop world stream or local game save in either play launcher.
+All boards generate terrain, simulate identical inputs using the first board's time step, handle interactions, draw the HUD, compute lighting and generate the display palette. Both cores raycast alternating rows within each board's share of the 192 Ã— 108 frame. The terminal checks USB packets, unpacks and interleaves rows, applies the supplied palette, enlarges to 960 Ã— 540 and passes input. There is no desktop world stream or local game save in either play launcher.
 
-The active volume is 88 × 16 × 88. It moves with the player in all three axes. Wildlands can generate beyond the initial volume. Desktop templates have fixed authored extents. At most 512 distinct changed locations are retained, including edits that restore a block. Water and template glass use a single foreground tint with a quantized background. This is a compact ESP32 implementation. It does not reproduce the full desktop engine, shaders, all desktop screens or unlimited persistent worlds.
+The active volume is 88 Ã— 16 Ã— 88. It moves with the player in all three axes. Wildlands can generate beyond the initial volume. Desktop templates have fixed authored extents. At most 512 distinct changed locations are retained, including edits that restore a block. Water and template glass use a single foreground tint with a quantized background. This is a compact ESP32 implementation. It does not reproduce the full desktop engine, shaders, all desktop screens or unlimited persistent worlds.
 
 ## Optional network play
 
@@ -59,7 +65,7 @@ Choose unique player names and exactly one host. Start the host first. Join from
 
 Clone the fork and install 64-bit Python 3.12 with the Windows py launcher and USB serial drivers. Connect three classic dual-core ESP32 DevKits. From `esp32-usb-client` run **Setup.cmd** for boards already on this build. For blank, dedicated boards only, **Install.cmd** builds and uploads with PlatformIO after port confirmation. It can replace the bootloader, partition table and application. Do not use it to update custom layouts or boards with important data. Never use the historical V1 restoration workflow to install this game.
 
-The default expects exactly three CP210x ports. Use `Setup.cmd --ports PORT_A PORT_B PORT_C` or the same options with Install.cmd to specify order. Play-Native.cmd installs Zig 0.13.0 for the decoder build on first run. The firmware includes template data. Regenerate it with `python embed_worlds.py` from this folder when editing the source templates. Use `Play.cmd --quick --scene 1 --seed 42` to skip the menu. Scenes are numbered 0–4 in menu order. Add `--creative` for creative mode.
+The default expects exactly three CP210x ports. Use `Setup.cmd --ports PORT_A PORT_B PORT_C` or the same options with Install.cmd to specify order. Play-Native.cmd installs Zig 0.13.0 for the decoder build on first run. The firmware includes template data. Regenerate it with `python embed_worlds.py` from this folder when editing the source templates. Use `Play.cmd --quick --scene 1 --seed 42` to skip the menu. Scenes are numbered 0â€“4 in menu order. Add `--creative` for creative mode.
 
 ## Benchmark and validation
 

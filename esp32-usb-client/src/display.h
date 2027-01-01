@@ -42,6 +42,25 @@ static void colors(){
 static void panel(const char* title){
   box(17,9,158,90,1);box(17,9,158,1,3);label(26,16,3,"%s",title);
 }
+// Inverse of the ray generator's focal projection. Draw the twelve cube edges.
+static void targetBox(){
+  Cell hit,prev;
+  if(!g.slots[g.slot].n||!aim(hit,prev)||overlaps(placement(hit,prev)))return;
+  auto &p=g.pos;
+  float sn=sinf(p.yaw),cs=cosf(p.yaw),sp=sinf(p.pitch),cp=cosf(p.pitch);
+  int u[8],v[8];
+  for(int i=0;i<8;i++){
+    float x=hit.x+(i&1)-p.x,y=hit.y+((i>>1)&1)-p.y,z=hit.z+(i>>2)-p.z;
+    float f=x*sn-z*cs,d=f*cp+y*sp;
+    if(d<.4f)return;
+    u[i]=lroundf(95.5f+111*(x*cs+z*sn)/d);
+    v[i]=lroundf(53.5f-111*(y*cp-f*sp)/d);
+  }
+  for(int i=0;i<8;i++)for(int bit:{1,2,4})if(!(bit&i)){
+    int dx=u[i+bit]-u[i],dy=v[i+bit]-v[i],n=std::max(1,std::max(abs(dx),abs(dy)));
+    for(int j=0;j<=n;j++)box(u[i]+dx*j/n,v[i]+dy*j/n,1,1,3);
+  }
+}
 static void ui(){
   memset(overlay,0,W*H);colors();
   auto &p=g.pos;
@@ -53,6 +72,15 @@ static void ui(){
     label(26,58,2,"R     SEED %lu",(unsigned long)cfg.seed);
     label(26,68,2,"L     SAVES");
     box(25,79,142,12,6);label(32,83,3,"ENTER   START WORLD");
+  }else if(page==CONSOLE){
+    panel("CONSOLE   /   UP RECALL");
+    label(26,28,2,"TP X Y Z    LOOK YAW PITCH");
+    label(26,38,2,"GIVE TYPE N    REMOVE X Y Z");
+    label(26,48,2,"PLACE TYPE X Y Z    WALL TYPE ...");
+    label(26,58,2,"SAVE 1-3   LOAD 1-3   LIST");
+    box(21,72,148,19,6);
+    label(23,75,3,"> %.34s",lineIn);
+    if(strlen(lineIn)>34)label(23,83,3,"%.36s",lineIn+34);
   }else if(page==BAG){
     box(2,2,188,104,1);label(6,6,3,"PACK   /   E TO CLOSE");
     for(int i=0;i<36;i++){
@@ -82,6 +110,7 @@ static void ui(){
     label(26,66,2,"ENTER  %s",page==DEAD?"RESPAWN":page==FILES?"BACK":"RESUME");
     label(26,78,2,"L   MAIN MENU");
   }else if(showHud){
+    targetBox();
     box(93,54,7,1,2);box(96,51,1,7,2);
     if(progress>0)box(89,59,int(14*progress),2,4);
     box(0,0,W,8,1);
@@ -97,19 +126,23 @@ static void ui(){
     }
     auto s=g.slots[g.slot];label(39,88,2,"%s %d",nameOf(s.item),s.uses);
     if(debugView)label(3,11,4,"%d %d %d  EDITS %d",int(p.x)+g.origin.x,int(p.y)+g.origin.y,int(p.z)+g.origin.z,g.edits);
-    if(showMap){
+    if(mapMode){
+      float sn=mapMode==1?sinf(p.yaw):0,cs=mapMode==1?cosf(p.yaw):1;
       for(int x=0;x<37;x++)for(int z=0;z<37;z++){
-        int m=0;for(int y=Y-1;y>=0&&!m;y--)m=block({int(p.x)+x-18,y,int(p.z)+z-18});
+        int a=int(p.x)+lroundf(cs*(x-18)-sn*(z-18));
+        int b=int(p.z)+lroundf(sn*(x-18)+cs*(z-18));
+        int m=0;for(int y=Y-1;y>=0&&!m;y--)m=block({a,y,b});
         box(153+x,10+z,1,1,m==8?24:m?32*m:1);
       }
       box(170,27,3,3,5);
+      box(171+lroundf(3*sinf(p.yaw)*(mapMode==2)),28-(mapMode==1?3:lroundf(3*cosf(p.yaw))),1,1,2);
     }
     if(showHelp){
       panel("FIELD GUIDE");
       label(25,28,2,"WASD  SPACE JUMP  F4 FLY");
       label(25,38,2,"HOLD LEFT MINE   RIGHT PLACE");
       label(25,48,2,"E INVENTORY   CLICK TO CRAFT");
-      label(25,58,2,"1-9 SELECT   G EAT   TAB MAP");
+      label(25,58,2,"1-9 SELECT   G EAT   M MAP");
       label(25,68,2,"F DEVICE   V MOVE   ESC PAUSE");
       label(25,78,2,"F1 HIDE HELP   F6 BOARDS");
     }

@@ -56,7 +56,12 @@ class Terminal:
             self.colors = palette
         return messages[0][ACK.size:]
 
-    def event(self, held=0, press=0, dx=0, dy=0, wheel=0, mx=0, my=0, online=False, rx=b''):
+    def event(self, held=0, press=0, dx=0, dy=0, wheel=0, mx=0, my=0, online=False, rx=b'', text=b''):
+        if text:
+            if len(text) > 70:
+                raise ValueError('Console event too long')
+            held |= 2048
+            rx = bytes([len(text)]) + text + rx
         self.tick += 1
         data = EVENT.pack(self.tick, 0, held, press, dx, dy, wheel, mx, my, online) + rx
         primary = exchange(self.fleet.links[0], 6, data)
@@ -72,6 +77,7 @@ def run(args, fleet, sock):
     import pygame as pg
     pg.display.init()
     win = pg.display.set_mode((W * 5, H * 5))
+    pg.key.start_text_input()
     pg.display.set_caption('IoTCraft | ESP32')
     game = Terminal(fleet, args.scene, args.creative, args.quick, args.seed,
                     args.room, args.name, args.host)
@@ -91,7 +97,25 @@ def run(args, fleet, sock):
             pg.mouse.set_visible(not captured)
             pg.mouse.get_rel()
         press = wheel = 0
+        typing = game.screen == 6
+        typed = bytearray()
+        special = 0
         for e in pg.event.get():
+            if e.type == pg.KEYDOWN and e.key == pg.K_BACKQUOTE:
+                special |= 256
+                continue
+            if typing:
+                if e.type == pg.TEXTINPUT:
+                    typed.extend(e.text.encode('ascii', 'ignore'))
+                if e.type == pg.KEYDOWN:
+                    if e.key == pg.K_BACKSPACE:
+                        special |= 512
+                    if e.key == pg.K_UP:
+                        special |= 1024
+                    if e.key not in (pg.K_RETURN, pg.K_ESCAPE):
+                        continue
+            if e.type == pg.KEYDOWN and e.key == pg.K_m:
+                press |= 1 << 7
             if e.type == pg.QUIT or e.type == pg.KEYDOWN and e.key == pg.K_q:
                 return
             if e.type == pg.WINDOWFOCUSLOST:
@@ -106,6 +130,7 @@ def run(args, fleet, sock):
         held = sum(int(bool(v)) << i for i, v in enumerate((
             k[pg.K_w], k[pg.K_s], k[pg.K_a], k[pg.K_d], k[pg.K_SPACE],
             k[pg.K_LCTRL], k[pg.K_LSHIFT], pg.mouse.get_pressed()[0])))
+        held = special | (0 if typing else held)
         dx, dy = pg.mouse.get_rel() if captured else (0, 0)
         x, y = pg.mouse.get_pos()
         rx = b''
@@ -116,7 +141,7 @@ def run(args, fleet, sock):
                 if not rx:
                     raise ConnectionError('Broker closed socket')
         tx = game.event(held, press, dx, dy, max(-127, min(127, wheel)),
-                        x // 5, y // 5, bool(sock), rx)
+                        x // 5, y // 5, bool(sock), rx, typed[:70])
         if tx and sock:
             sock.sendall(tx)
         frame = pg.image.frombuffer(game.image().tobytes(), (W, H), 'P')

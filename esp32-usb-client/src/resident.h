@@ -43,7 +43,7 @@ struct __attribute__((packed)) Ack {
   uint32_t seed,digest,palette;
   uint32_t tick;
 };
-enum Page {MENU,PLAY,BAG,PAUSE,DEAD,FILES};
+enum Page {MENU,PLAY,BAG,PAUSE,DEAD,FILES,CONSOLE};
 enum Key {ENTER,ESC,SPACE,FLY,BACKPACK,EAT,HUD,MAP,HELP,SAVE,LOAD,WORKERS,
           LEFT,RIGHT,CLICK,USE,REROLL,DEBUG,DISCARD,BROWSE,INTERACT,MOVE_DEVICE,FOCUS,NUMBER};
 constexpr int MAX_EDITS=512;
@@ -53,7 +53,8 @@ static Setup cfg;
 static Input in;
 static Page page;
 static int pick=-1,noticeMs,workers,uiLevel=-1,sceneChoice,saveSlot;
-static bool creativeChoice,showHud,showMap,showHelp,debugView,grounded,dirty;
+static int mapMode;
+static bool creativeChoice,showHud,showHelp,debugView,grounded,dirty;
 static char notice[48];
 static uint32_t clockMs,lastJump,worldHash;
 static uint8_t *overlay,palette[256][3];
@@ -214,8 +215,11 @@ static void eat(){
 
 #include "movement.h"
 #include "network.h"
+#include "console.h"
 #include "display.h"
 static void step(){
+  if(page==CONSOLE){consoleStep();return;}
+  if(page==PLAY&&(in.held&256)){page=CONSOLE;lineIn[0]=0;return;}
   int d=key(RIGHT)-key(LEFT),y=in.my;
   if(key(WORKERS))workers=workers%cfg.boards+1;
   if(key(LOAD)){snapshot(false);return;}
@@ -270,13 +274,19 @@ static void step(){
   }
   if(key(SAVE)){snapshot(true);return;}
   if(key(HUD))showHud=!showHud;
-  if(key(MAP))showMap=!showMap;
+  if(key(MAP)){mapMode=(mapMode+1)%3;say(mapMode==1?"PLAYER ORIENTED":mapMode==2?"FIXED NORTH":"MAP HIDDEN");}
   if(key(HELP))showHelp=!showHelp;
   if(key(DEBUG))debugView=!debugView;
   if(key(DISCARD)&&!g.creative)take(g.slots[g.slot].item,1);
-  g.slot=(g.slot+135-in.wheel)%9;
+  g.slot=(g.slot+9-(in.wheel>0)+(in.wheel<0))%9;
   float dt=in.elapsed*.001f;advance(dt);
-  if(page==PLAY){interact(dt);deviceInput();}
+  if(page==PLAY){
+    int target=pointedDevice();
+    if(key(INTERACT)||key(MOVE_DEVICE))deviceInput(target<0?closestDevice():target);
+    else if(target>=0&&(key(CLICK)||(in.held&128))){
+      progress=0;if(key(CLICK))deviceInput(target);
+    }else interact(dt);
+  }
 }
 static Ack ack;
 static uint32_t last;
@@ -305,7 +315,7 @@ static void request(Header h){
     if(!edits||!overlay||cfg.scene>4||cfg.boards<1||cfg.boards>3||cfg.rank>=cfg.boards||
        !safeName(cfg.room)||!safeName(cfg.name)){reply(h.id,255,nullptr,0);return;}
     resident=true;sceneChoice=cfg.scene;creativeChoice=cfg.creative;workers=cfg.boards;
-    showHud=true;showHelp=debugView=showMap=false;page=cfg.quick&1?PLAY:MENU;
+    showHud=true;mapMode=1;lineIn[0]=history[0]=0;showHelp=debugView=false;page=cfg.quick&1?PLAY:MENU;
     in={};clockMs=noticeMs=saveSlot=nextPose=netState=txn=rxn=0;sending=-1;
     memset(people,0,sizeof people);memset(devices,0,sizeof devices);
     *temperature=*notice=0;newGame();update();last=millis();
@@ -316,7 +326,12 @@ static void request(Header h){
       in=next;uint32_t now=millis();
       if(!cfg.rank)in.elapsed=std::clamp<uint32_t>(uint32_t(now-last),1u,160u);
       last=now;clockMs+=in.elapsed;noticeMs=std::max(0,noticeMs-int(in.elapsed));
-      txn=0;mqttInput(body+sizeof in,h.len-sizeof in);
+      size_t offset=sizeof in;
+      if(in.held&2048){
+        if(h.len<=offset||body[offset]>80||h.len<offset+1+body[offset]){resident=false;return;}
+        offset+=1+body[offset];
+      }
+      txn=0;mqttInput(body+offset,h.len-offset);
       step();mqttOutput();update();
     }else if(next.tick!=in.tick)return;
   }else if(h.op==7){reply(h.id,7,palette,sizeof palette);return;}
@@ -328,11 +343,12 @@ static void request(Header h){
     }
     for(auto &a:people)peers+=!!*a.id;
     for(auto &a:devices)dev+=!!*a.id;
+    Cell lastEdit=g.edits?edits[g.edits-1].pos:Cell{};
     int n=snprintf(info,sizeof info,
       "{\"heap\":%u,\"seed\":%u,\"scene\":%d,\"edits\":%d,\"slots\":%d,\"slot\":%d,\"status\":\"%.40s\","
-      "\"peers\":%d,\"devices\":%d,\"net\":%d,\"logs\":%d,\"planks\":%d,\"origin\":[%d,%d,%d],\"health\":%d,\"hash\":%u}",
+      "\"peers\":%d,\"devices\":%d,\"net\":%d,\"logs\":%d,\"planks\":%d,\"origin\":[%d,%d,%d],\"health\":%d,\"hash\":%u,\"map\":%d,\"selected\":%d,\"last\":[%d,%d,%d]}",
       unsigned(ESP.getMaxAllocHeap()),unsigned(g.seed),g.scene,g.edits,slots,saveSlot,notice,peers,dev,netState,
-      amount(4),amount(6),g.origin.x,g.origin.y,g.origin.z,g.health,unsigned(worldHash));
+      amount(4),amount(6),g.origin.x,g.origin.y,g.origin.z,g.health,unsigned(worldHash),mapMode,g.slot,lastEdit.x,lastEdit.y,lastEdit.z);
     reply(h.id,8,info,n);return;
   }else return;
   reply(h.id,h.op,response,sizeof ack+(cfg.rank?0:txn));
