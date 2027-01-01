@@ -1,348 +1,172 @@
-"""USB game launcher. Keep the legacy movement helper for the reference smoke test."""
+"""USB display terminal. No terrain, player, rules or MQTT implementation."""
 import argparse
-import math
-import random
+import socket
+import struct
 import time
-from pathlib import Path
+import zlib
 
-from display import Display, pg
-from usb import ROOT, Fleet, D, Y
-from world import World, TEMPLATES
-from interface import Interface
-from adventure import Game, terrain
+from usb import Fleet, W, H
 
-
-def capture(active):
-    pg.event.set_grab(active)
-    pg.mouse.set_visible(not active)
-    pg.mouse.get_rel()
-def move(w,keys,motion,dt):
-    x,y,z,a,b=w.player
-    a+=motion[0]*.003
-    b=max(-1.51,min(1.51,b-motion[1]*.003))
-    speed=(12 if keys[pg.K_LSHIFT] else 5)*min(.13,dt)
-    forward=(keys[pg.K_w]-keys[pg.K_s])*speed
-    side=(keys[pg.K_d]-keys[pg.K_a])*speed
-    up=(keys[pg.K_SPACE]-keys[pg.K_LCTRL])*speed
-    xyz=[x,y,z]
-    for i,delta in enumerate((forward*math.sin(a)+side*math.cos(a),up,side*math.sin(a)-forward*math.cos(a))):
-        old=xyz[i]
-        xyz[i]=max(.1,min((D,Y,D)[i]-.1,old+delta))
-        u,v,t=map(int,xyz)
-        if w.blocks[v,t,u] and not w.blocks[int(y),int(z),int(x)]:xyz[i]=old
-    w.player=xyz+[a,b]
+ACK = struct.Struct('<HBBIIII')
+EVENT = struct.Struct('<IHHIhhbBBB')
 
 
-WORLDS = ['wildlands', *sorted(p.stem for p in TEMPLATES.glob('*.txt'))]
-
-
-def latest():
-    return max((ROOT/'saves').glob('*.json'), default=None)
-
-
-class Session:
-    def __init__(self, display, fleet, boards, seed, mode):
-        self.ui, self.fleet, self.p = display, fleet, boards
-        self.mode, self.seed = mode, seed
-        self.state = 'menu'
-        self.world_index = 0
-        self.src = None
-        self.game = None
-        self.fps = 0.
-        self.last_jump = -1.
-        self.note = ''
-        self.hold_off = False
-        self.saved = latest() is not None
-        self.dirty = True
-        self.files = []
-        self.page = 0
-
-    def switch(self, state):
-        self.state = state
-        self.src = None
-        self.ui.buttons.clear()
-        if self.game:
-            self.game.cancel()
-        self.last_jump = -1.
-        self.hold_off = state=='play' and pg.mouse.get_pressed()[0]
-        capture(state=='play')
-
-    def load(self, path=None, preview=False):
-        if path is None:
-            world = terrain(self.seed)
-            game = Game(world, self.mode, self.seed)
-        else:
-            game = Game(World(path), self.mode)
-        self.ui.screen.fill((14, 33, 47))
-        self.ui.center('IoTCraft',480,199,font=self.ui.title)
-        self.ui.center('Synchronizing world with three boards...',480,285)
-        pg.display.flip()
-        pg.event.pump()
+def exchange(link, op, data=b''):
+    for attempt in range(3):
         try:
-            self.fleet.sync(game.w)
+            code, reply = link.request(op, data)
+            if code != op:
+                raise RuntimeError('Resident firmware rejected request')
+            return reply
         except IOError:
-            self.fleet.sync(game.w)
-        self.game = game
-        self.dirty = True
-        self.fps = 0.
-        self.note = ''
-        self.ui.help = False
-        self.switch('menu' if preview else 'play')
-        if not preview and not game.creative:
-            game.tell('Hold left to gather   /   E to craft')
+            if attempt == 2:
+                raise
+            time.sleep(.05)
+            link.s.reset_input_buffer()
 
-    def preview(self):
-        name = WORLDS[self.world_index]
-        self.load(None if name == 'wildlands' else TEMPLATES/(name+'.txt'), preview=True)
 
-    def restore(self, path):
-        if not path:
-            self.game.tell('No save yet')
-            return
-        try:
-            self.load(path)
-        except (ValueError, KeyError, TypeError, IndexError, FileNotFoundError, PermissionError):
-            self.note = 'Save cannot be opened'
-            self.game.tell(self.note)
+class Terminal:
+    def __init__(self, fleet, scene=0, creative=False, quick=False, seed=42,
+                 room='local', name='player', host=False):
+        self.fleet = fleet
+        self.tick = 0
+        self.colors = None
+        self.rgb = None
 
-    def dispatch(self, action, button=1):
-        g = self.game
-        if not action:
-            return
-        if isinstance(action, tuple):
-            what, i = action
-            if what == 'file':
-                self.restore(self.files[i])
-            elif what == 'craft':
-                g.craft(g.recipes[i])
-                self.src = None
-            elif self.src is not None:
-                g.pack.transfer(self.src,i,button==3)
-                self.src = None
-            elif g.pack.slots[i]:
-                self.src = i
-            return
-        if action in ('survival','creative'):
-            self.mode = action
-        elif action in ('prev','next'):
-            self.world_index = (self.world_index+(1 if action=='next' else -1))%len(WORLDS)
-            self.preview()
-        elif action == 'roll':
-            self.seed = random.randrange(100000000)
-            self.preview()
-        elif action == 'start':
-            name = WORLDS[self.world_index]
-            self.load(None if name=='wildlands' else TEMPLATES/(name+'.txt'))
-        elif action == 'load':
-            self.restore(latest())
-        elif action == 'browse':
-            self.files = sorted((ROOT/'saves').glob('*.json'),reverse=True)
-            self.page = 0
-            self.switch('files')
-        elif action == 'older':
-            self.page += 1
-        elif action == 'newer':
-            self.page -= 1
-        elif action == 'save' and g.health > 0:
-            try:
-                g.save()
-                self.saved = True
-                g.tell('World and inventory saved')
-            except OSError:
-                g.tell('Cannot write to the saves folder')
-        elif action == 'menu':
-            self.preview()
-        elif action == 'resume':
-            if g.health <= 0:
-                g.respawn()
-            self.dirty = True
-            self.switch('play')
+        def start(i):
+            data = struct.pack('<IBBBBB32s24s', seed, scene, creative, len(fleet.links),
+                               int(quick) + 2 * host, i, room.encode(), name.encode())
+            return exchange(fleet.links[i], 5, data)
 
-    def update_boards(self, edit):
-        if edit == 'craft':
-            self.switch('inventory')
-        elif edit:
-            try:
-                self.fleet.sync(self.game.w,edit)
-            except IOError:
-                self.fleet.sync(self.game.w)
-            self.dirty = True
+        self.accept(list(fleet.pool.map(start, range(len(fleet.links)))))
 
-    def key(self, k, now):
-        g, ui = self.game, self.ui
-        if k == pg.K_F6:
-            self.p = self.p%3+1
-            self.dirty = True
-            self.fps = 0.
-        if k == pg.K_F9:
-            self.dispatch('load')
-            return
-        if self.state == 'files':
-            if k == pg.K_ESCAPE:
-                self.switch('menu')
-            return
-        if self.state == 'menu':
-            actions = {pg.K_RETURN:'start',pg.K_LEFT:'prev',pg.K_RIGHT:'next',
-                       pg.K_s:'survival',pg.K_c:'creative',pg.K_n:'roll',pg.K_l:'browse'}
-            self.dispatch(actions.get(k))
-            return
-        if k == pg.K_F5:
-            self.dispatch('save')
-        if self.state in ('pause','dead'):
-            if k == pg.K_RETURN or k == pg.K_ESCAPE and self.state=='pause':
-                self.dispatch('resume')
-            return
-        if k in (pg.K_e,pg.K_TAB,pg.K_ESCAPE):
-            self.switch('play' if self.state=='inventory' else
-                        'pause' if k==pg.K_ESCAPE else 'inventory')
-            return
-        if pg.K_1 <= k <= pg.K_9:
-            g.slot = k-pg.K_1
-            if self.src is not None:
-                g.pack.transfer(self.src,g.slot)
-                self.src = None
-            g.cancel()
-        if self.state != 'play':
-            if k == pg.K_DELETE and self.src is not None and not g.creative:
-                g.pack.slots[self.src] = None
-                self.src = None
-                g.tell('Discarded stack')
-            return
-        if k == pg.K_SPACE:
-            if now-self.last_jump <= .25:
-                g.toggle()
-                self.last_jump = -1.
-            elif g.grounded or g.flying:
-                g.jump()
-                self.last_jump = now
-        if k == pg.K_F4:g.toggle()
-        if k == pg.K_r:g.eat()
-        if k == pg.K_F1:ui.help = not ui.help
-        if k == pg.K_F3:ui.hud = not ui.hud
-        if k == pg.K_m:ui.map = not ui.map
-        if k == pg.K_g:ui.debug = not ui.debug
+    def accept(self, messages):
+        header = messages[0][:ACK.size]
+        if any(m != header for m in messages[1:]):
+            raise RuntimeError('ESP32 state mismatch. Stopped before displaying mixed frames.')
+        self.dt, self.size, self.screen, self.seed, digest, palette, tick = ACK.unpack(header)
+        if tick != self.tick:
+            raise RuntimeError('Stale tick')
+        for link in self.fleet.links:
+            link.digest = digest
+        if self.colors != palette:
+            self.rgb = exchange(self.fleet.links[0], 7)
+            if len(self.rgb) != 768 or zlib.crc32(self.rgb) != palette:
+                raise IOError('Palette mismatch')
+            self.colors = palette
+        return messages[0][ACK.size:]
 
-    def event(self, e, now):
-        if e.type == pg.QUIT or e.type == pg.KEYDOWN and e.key == pg.K_q:
-            return False
-        if e.type == pg.WINDOWFOCUSLOST and self.state=='play':
-            self.switch('pause')
-        elif e.type == pg.KEYDOWN:
-            self.key(e.key,now)
-        elif e.type == pg.MOUSEWHEEL and self.state=='play':
-            self.game.slot = (self.game.slot-e.y)%9
-            self.game.cancel()
-        elif e.type == pg.MOUSEBUTTONDOWN:
-            if self.state == 'play':
-                if e.button == 3:
-                    self.update_boards(self.game.use())
-                elif e.button == 1 and self.game.creative:
-                    self.update_boards(self.game.dig(1))
-            elif e.button in (1,3):
-                self.dispatch(self.ui.click(e.pos),e.button)
-        return True
+    def event(self, held=0, press=0, dx=0, dy=0, wheel=0, mx=0, my=0, online=False, rx=b''):
+        self.tick += 1
+        data = EVENT.pack(self.tick, 0, held, press, dx, dy, wheel, mx, my, online) + rx
+        primary = exchange(self.fleet.links[0], 6, data)
+        replay = data[:4] + primary[:2] + data[6:]
+        others = self.fleet.pool.map(lambda link: exchange(link, 6, replay), self.fleet.links[1:])
+        return self.accept([primary, *others])
 
-    def tick(self, dt, keys, motion, digging):
-        g = self.game
-        g.step(dt, int(keys[pg.K_w])-int(keys[pg.K_s]),
-               int(keys[pg.K_d])-int(keys[pg.K_a]),
-               int(keys[pg.K_SPACE])-int(keys[pg.K_LCTRL]),
-               keys[pg.K_LSHIFT], motion)
-        if not digging:
-            self.hold_off = False
-        if g.health <= 0:
-            self.switch('dead')
-        elif digging and not self.hold_off:
-            self.update_boards(g.dig(dt))
-        else:
-            g.cancel()
-        self.dirty = True
+    def image(self):
+        return self.fleet.frame(None, self.size)[0]
 
-    def draw(self):
-        g, ui = self.game, self.ui
-        self.retries = 0
-        if self.dirty:
-            for attempt in range(3):
-                try:
-                    camera = [38.5, 13.4, 53.5, .47, -.46] if self.state in ('menu','files') else g.w.player
-                    self.img,_,_ = self.fleet.frame(camera,self.p)
-                    break
-                except IOError:
-                    if attempt == 2:
-                        raise
-                    self.retries += 1
-                    time.sleep(.15)
-                    for link in self.fleet.links:
-                        link.s.reset_input_buffer()
-                    self.fleet.sync(g.w)
-                    g.tell('USB frame retried')
-            self.dirty = False
-        ui.lighting(g)
-        ui.draw(self.img,g.w,self.p,self.fps,scene_only=True)
-        ui.buttons.clear()
-        if self.state == 'menu':
-            ui.menu(WORLDS[self.world_index],self.seed,self.mode,self.p,self.saved,self.note)
-        elif self.state == 'files':
-            ui.browser(self.files,self.page,self.note)
-        elif self.state == 'inventory':
-            ui.inventory(g,self.src)
-        elif self.state in ('pause','dead'):
-            ui.overlay(g,self.state)
-        elif ui.hud or ui.help:
-            ui.hud_game(g,self.p,self.fps)
+
+def run(args, fleet, sock):
+    import pygame as pg
+    pg.display.init()
+    win = pg.display.set_mode((W * 5, H * 5))
+    pg.display.set_caption('IoTCraft | ESP32')
+    game = Terminal(fleet, args.scene, args.creative, args.quick, args.seed,
+                    args.room, args.name, args.host)
+    # Forward initial renderer selection through the same F6 event as the keyboard.
+    while game.size != args.boards:
+        game.event(press=1 << 11)
+    keys = [pg.K_RETURN, pg.K_ESCAPE, pg.K_SPACE, pg.K_F4, pg.K_e, pg.K_g,
+            pg.K_F2, pg.K_TAB, pg.K_F1, pg.K_F5, pg.K_F9, pg.K_F6,
+            pg.K_LEFT, pg.K_RIGHT, None, None, pg.K_r, pg.K_F3, pg.K_DELETE,
+            pg.K_l, pg.K_f, pg.K_v, None, *range(pg.K_1, pg.K_9 + 1)]
+    captured = None
+    palette = None
+    for _ in range(args.frames or 2**63):
+        if captured != (game.screen == 1):
+            captured = game.screen == 1
+            pg.event.set_grab(captured)
+            pg.mouse.set_visible(not captured)
+            pg.mouse.get_rel()
+        press = wheel = 0
+        for e in pg.event.get():
+            if e.type == pg.QUIT or e.type == pg.KEYDOWN and e.key == pg.K_q:
+                return
+            if e.type == pg.WINDOWFOCUSLOST:
+                press |= 1 << 22
+            if e.type == pg.KEYDOWN and e.key in keys:
+                press |= 1 << keys.index(e.key)
+            if e.type == pg.MOUSEBUTTONDOWN and e.button in (1, 3):
+                press |= 1 << (14 if e.button == 1 else 15)
+            if e.type == pg.MOUSEWHEEL:
+                wheel += e.y
+        k = pg.key.get_pressed()
+        held = sum(int(bool(v)) << i for i, v in enumerate((
+            k[pg.K_w], k[pg.K_s], k[pg.K_a], k[pg.K_d], k[pg.K_SPACE],
+            k[pg.K_LCTRL], k[pg.K_LSHIFT], pg.mouse.get_pressed()[0])))
+        dx, dy = pg.mouse.get_rel() if captured else (0, 0)
+        x, y = pg.mouse.get_pos()
+        rx = b''
+        if sock:
+            import select
+            if select.select([sock], [], [], 0)[0]:
+                rx = sock.recv(768)
+                if not rx:
+                    raise ConnectionError('Broker closed socket')
+        tx = game.event(held, press, dx, dy, max(-127, min(127, wheel)),
+                        x // 5, y // 5, bool(sock), rx)
+        if tx and sock:
+            sock.sendall(tx)
+        frame = pg.image.frombuffer(game.image().tobytes(), (W, H), 'P')
+        if palette != game.colors:
+            lut = list(struct.iter_unpack('BBB', game.rgb))
+            palette = game.colors
+        frame.set_palette(lut)
+        pg.transform.scale(frame.convert(), win.get_size(), win)
         pg.display.flip()
 
 
-def play(path=None,p=3,mode='survival',seed=None,menu=None):
-    if seed is None:
-        seed = random.randrange(100000000)
-    if menu is None:
-        menu = path is None
-    d = Interface()
-    fleet = None
+def main():
+    import re
+    p = argparse.ArgumentParser(description=__doc__)
+    worlds = ('wildlands', 'medieval', 'modern', 'default', 'creative')
+    p.add_argument('world', nargs='?', choices=worlds)
+    p.add_argument('--mode', choices=('survival', 'creative'))
+    p.add_argument('--boards', type=int, choices=(1, 2, 3), default=3)
+    p.add_argument('--quick', action='store_true')
+    p.add_argument('--scene', type=int, choices=range(5), default=0)
+    p.add_argument('--creative', action='store_true')
+    p.add_argument('--seed', type=int, default=42)
+    p.add_argument('--frames', type=int)
+    p.add_argument('--broker', help='trusted LAN host:port, plaintext')
+    p.add_argument('--room', default='local')
+    p.add_argument('--name', default='player')
+    p.add_argument('--host', action='store_true')
+    args = p.parse_args()
+    if args.world:
+        args.scene = worlds.index(args.world)
+        args.quick = True
+    if args.mode:
+        args.creative = args.mode == 'creative'
+    for value, limit in ((args.room, 31), (args.name, 23)):
+        if len(value) > limit or not re.fullmatch(r'[A-Za-z0-9_.-]+', value):
+            p.error('Invalid room or player name')
+    if not 0 <= args.seed < 2**32:
+        p.error('Expected unsigned 32-bit seed')
+    fleet = Fleet()
+    sock = None
     try:
-        fleet = Fleet()
-        session = Session(d,fleet,p,seed,mode)
-        session.load(path,preview=menu)
-        last = time.perf_counter()
-        while True:
-            start = time.perf_counter()
-            dt = min(.2,start-last)
-            last = start
-            old = session.state
-            for event in pg.event.get():
-                if not session.event(event,start):
-                    return
-            if session.state=='play' and old=='play':
-                session.tick(dt,pg.key.get_pressed(),pg.mouse.get_rel(),pg.mouse.get_pressed()[0])
-            session.draw()
-            if session.state=='play':
-                fps = 1/max(.00001,time.perf_counter()-start)
-                session.fps = .85*session.fps+.15*fps if session.fps else fps
-            else:
-                time.sleep(.025)
-                session.game.note_time -= dt
-            if session.state != old:
-                last = time.perf_counter()
+        if args.broker:
+            address, port = args.broker.rsplit(':', 1)
+            sock = socket.create_connection((address, int(port)), timeout=3)
+        run(args, fleet, sock)
     finally:
-        capture(False)
-        if fleet:
-            fleet.close()
-        pg.quit()
+        if sock:
+            sock.close()
+        fleet.close()
 
 
-if __name__=='__main__':
-    ap = argparse.ArgumentParser()
-    ap.add_argument('world',nargs='?')
-    ap.add_argument('--mode',choices=('survival','creative'),default='survival')
-    ap.add_argument('--seed',type=int)
-    ap.add_argument('--boards',type=int,choices=(1,2,3),default=3)
-    args = ap.parse_args()
-    path = None
-    if args.world and args.world!='wildlands':
-        path = Path(args.world)
-        if not path.is_file():
-            path = TEMPLATES/(args.world+'.txt')
-        if not path.is_file():
-            ap.error('Use a saved world or one of '+', '.join(WORLDS))
-    play(path,args.boards,args.mode,args.seed,menu=args.world is None)
+if __name__ == '__main__':
+    main()

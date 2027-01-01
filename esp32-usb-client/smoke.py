@@ -1,4 +1,4 @@
-from play import *
+from historical_play import *
 from collections import defaultdict
 import numpy as np,tempfile
 import world as module

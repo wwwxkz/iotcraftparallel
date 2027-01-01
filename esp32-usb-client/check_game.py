@@ -4,7 +4,7 @@ from collections import defaultdict
 from pathlib import Path
 import tempfile
 import numpy as np
-import play
+import historical_play as play
 import world
 from adventure import LOG, BENCH, WOOD_PICK, STICK, STONE, PLANK
 from interface import Interface, pg

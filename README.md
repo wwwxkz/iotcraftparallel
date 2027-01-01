@@ -8,7 +8,9 @@ This fork adds a [Windows survival and creative client](esp32-usb-client/README.
 2. For new boards, run [Install.cmd](esp32-usb-client/Install.cmd) and check the listed ports before flashing. For boards already running the firmware, use [Setup.cmd](esp32-usb-client/Setup.cmd).
 3. Start **[Play-Native.cmd](Play-Native.cmd)** or **[Play.cmd](Play.cmd)**. Choose **Survival / Wildlands**, press Enter and hold left click on a tree. Press E to craft and F5 to save. See the [first workbench guide](esp32-usb-client/README.md#start-a-survival-world).
 
-[Benchmark.cmd](esp32-usb-client/Benchmark.cmd) measured **31.29, 52.45 and 66.82 FPS** across two runs with one, two and three active workers at 192 × 108, displayed at 960 × 540. See the [test method](esp32-usb-client/METHODS.md) and [measured results](esp32-usb-client/runs/).
+Both launchers use ESP32 simulation, terrain, rendering, UI and **persistent NVS saves**. Press Esc to select a save slot, then F5 to save. On the main menu press L, choose the slot and press F9 to resume. The PC relays input and optional TCP traffic and displays the assembled frames.
+
+[Benchmark.cmd](esp32-usb-client/Benchmark.cmd) measures the current board-resident pipeline. Earlier FPS figures used a different workload. See the [physical test method](esp32-usb-client/METHODS.md) and [raw results](esp32-usb-client/runs/).
 
 ![IoTCraft Parallel rendering the Medieval template](esp32-usb-client/runs/20261231T170137851448Z/game.png)
 

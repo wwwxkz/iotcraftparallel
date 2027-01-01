@@ -68,7 +68,11 @@ if __name__ == '__main__':
             args.remove('--' + mode)
             entry = mode
             break
-    enable(experimental)
+    if entry == 'benchmark' and not experimental:
+        entry = 'resident_benchmark'
+        args.append('--native')
+    else:
+        enable(experimental)
     path = str(usb.ROOT / (entry + '.py'))
     sys.argv = [path, *args]
     runpy.run_path(path, run_name='__main__')

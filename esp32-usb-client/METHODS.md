@@ -1,10 +1,57 @@
+# ESP32-resident game
+
+## Physical acceptance
+
+The resident build is identified by the SHA-256 in `firmware.sha256`. This is the tested binary digest. Rebuilding with different paths, tool versions or timestamps can change it. The hardware run used three ESP32-D0WD-V3 boards at 240 MHz, PlatformIO 6.2.0, espressif32 9.0.0, GCC 15.2, Arduino, -O3 and -ffast-math. Each USB link runs at 921600 baud. A linker wrapper intercepts the two NVS init errors that normally trigger the Arduino automatic reformat path. The game uses Preferences and has no partition erase command.
+
+On these custom-layout boards, private backups, identity, security flags, partition and preimage checks preceded serialized application-only writes. Each changed 64 KiB region was verified. The protected 512 KiB application prefix was checked three times. Reset verification compared the complete application binary byte for byte, the boot prefix and partition table against the prior backup, and the remaining flash beyond the application prefix by digest. NVS changes were deliberate. The adjacent 4 KiB sector was separately compared. The private deployment tooling and device captures are excluded from the fork.
+
+Run the following inside `esp32-usb-client` with the setup environment activated. The scripts assume three connected boards. They reset volatile gameplay state.
+
+- `python check_resident.py` compares identical-tick frame bytes at all three renderer counts. It sends ordinary game inputs to mine one log and craft four planks, opens five scenes and crosses the original terrain volume in flight. ESP32 diagnostics expose a slot mask and counters. The test stops on disagreement.
+- `python check_resident.py --save-empty-third` also writes the fixture to slot 3 after checking that slot is empty across the replicas. It is intentionally opt-in. After resetting all devices use `python check_resident.py --load-third` to validate the saved world. No save payload passes through the play terminal.
+- `python -m pip install amqtt==0.11.3 paho-mqtt==2.1.0` installs optional test dependencies. `python test_broker.py` runs an isolated localhost broker and a simulated lamp. A and B run independent game sessions. A hosts seed 42, B starts from 43. The test checks seed convergence, reciprocal poses, a replicated removal, the lamp announcement and a command. Incoming data is passed to the ESP32s in chunks of at most 173 bytes. This tests the USB protocol peers, not a desktop client or physical IoT actuator.
+- `python play.py --frames 10` and `python native_client.py --quick --frames 10` exercise the two window paths. The frame limit is for automated smoke tests.
+
+## Measurement protocol
+
+Run `python resident_benchmark.py --native` or omit the option for the Python decoder. The default experiment uses seed 42 in Wildlands. Each renderer count appears once in each ordinal position over three rotations. All three boards simulate every tick. F6 changes only the number of USB renderers. HUD is hidden to avoid timer-dependent compression. Each cell has five warmups with negative frame indices followed by 30 measured frames. Identical scripted mouse deltas move the view. Frame time starts before the input transaction and ends after the 192 Ã— 108 indices are assembled. It includes serial traffic, board work, per-tick consensus checks and decoding. Window conversion, display refresh and input polling are excluded. Aggregate throughput equals total measured frames divided by summed elapsed seconds per renderer count. These short runs characterize this scene on this setup. They do not measure display latency or generalize to all gameplay.
+
+## Resident hardware results
+
+The [native run](runs/20270101T150415506861Z-resident/frames.csv) contains 315 observations including 45 warmups. The physical checks used the installed application with SHA-256 `efbd12bd0c476432f8dfd3630668a2adec5afc4b85df5cbae63c58408c62acc9` (366,576 bytes).
+
+| Renderers | Timed frames | Aggregate FPS | 95th percentile frame ms | Relative throughput |
+|---:|---:|---:|---:|---:|
+| 1 | 90 | 21.29 | 48.68 | 1.00 |
+| 2 | 90 | 35.14 | 29.29 | 1.65 |
+| 3 | 90 | 44.60 | 23.05 | 2.09 |
+
+The percentile uses the nearest rank, observation 86 of 90. All nine cells completed. The three-board pipeline reached 2.09 times the throughput of one renderer under the same replicated simulation. The historical benchmark used different scenes, host work and frame boundaries. Its rate cannot establish a regression or gain on this workload.
+
+The fixed-tick comparisons matched over 20,736 indices for all three counts. On the Default map the center index changed from 32 (grass) to 164 through glass and 228 through water, preserving the background material in each case. The NVS test recovered one edit and four planks with the same world checksum on all three devices after hardware reset. Their 24 KiB NVS readbacks matched byte for byte. The original partitions were empty, so this test does not establish behavior on populated or damaged partitions.
+
+Two initial allocation attempts on A failed before any save. Allocating terrain after the UI and shrinking the journal, together with two reusable band buffers, allowed the final build to boot on all devices. The first broker test stalled on a 192-byte CP210x response. Two additional read-only USB responses now follow network ticks and diagnostic requests, with an extra flush on a short read. The final two-peer run converged to the same world checksum after a simulated lamp state update. Both Windows launchers passed bounded frame smoke tests.
+
+## Architecture and constraints
+
+Opcode 5 configures the session. For opcode 6 the first board derives a time increment from its clock, capped at 160 ms. The terminal relays it alongside the same input to the other boards. Duplicate tick numbers return cached responses. Acknowledgements include a checksum derived from terrain, edits, player state and overlay plus a palette CRC. This detects many divergences but does not check every internal variable. Opcode 7 supplies RGB values, opcode 8 reports diagnostics. An 8-byte opcode 3 payload chooses rank and count. The camera comes from each board's simulation. Two alternating buffers allow rendering to overlap UART transmission without keeping another full frame. Encoded bands and the state fence have independent CRC checks.
+
+NVS records use a version tag, IEEE CRC-32, an ESP32-native state structure and 16 bytes per sparse edit. The record stores positions and inventory, excluding remote avatars, devices, transient UI and network state. The structure is specific to this firmware ABI. There is no cross-version migration guarantee. Individual writes are read back before success is reported. Device commits are independent. Using different board sets, low space or interrupting a write may prevent a consistent load. Wear, maximum capacity under fragmentation and power-failure recovery have not been characterized.
+
+---
+
+# Historical measurements before resident simulation
+
+The material below documents earlier firmware and PC-side simulation. Its FPS, controls, paths and persistence descriptions apply only to those versions. Use the procedures above for current play.
+
 # USB voxel rendering experiment
 Before timing, test the hypothesis that partitioning equal camera frames over independent USB links and dual-core ESP32 workers improves delivered FPS. Screening uses a short functional trace and is excluded. Confirmation uses the medieval template, 192 by 108 rays, 960 by 540 display, one board (A), two (AB), three (ABC), in rotating order 1-2-3, 2-3-1, 3-1-2. Five warm-up frames then 90 identical camera poses per cell. No frame cap. Measure wall time including command, rendering, transfer, decoding, HUD and display flip. Record completed frames, failures and per-board render times. Require identical indexed images at every pose. Report pooled FPS, median and p95 frame latency. These repetitions describe one physical setup.
 
 ## Execution
 Run Benchmark.cmd with the game closed. The camera path in benchmark.py is a deterministic orbit over the original Medieval map. The same scene is uploaded before timing and remains resident. The first p workers receive commands concurrently, the other links remain open and idle. Both cores per active board render alternating local scanlines. The PC uses perf_counter_ns from command dispatch to return from pygame.display.flip. Warm-up, event pumping, path generation, journal writes, checks against prior pixels and PNG capture are outside that interval. This measures delivered software frames, not monitor scan-out or input-to-photon latency. Replay checks every indexed frame after display. The baseline computed the checksum of the entire current world after each frame. Its transfer included 384-byte pacing at 921600 baud and a checksum fence on each active link. Speedup is the ratio of pooled FPS. Results describe the selected template and camera path.
 
-The first firmware did not answer the startup handshake. The second answered with reduced world height, but long USB transfers stalled. The third revision paced the data and used fixed-point traversal. Run 20261231T161551542857Z stopped at warm-up pose −1 after four short reads. A subsequent reply released the pending 384 bytes with the correct checksum. The final client queues a second reply for every frame. Run 20261231T161727396529Z delivered all 855 frames with one AB warm-up retry, 45 warm-ups and 810 measured. Source hashes, driver, versions and per-board free heap are in manifest.json. The firmware pin is the SHA256 of the exact deployed image. Raw SHA256SUMS use whitespace separation. Hardware smoke tests exercised all templates, programmatic motion and aim, material placement, removal, JSON roundtrip and cross-worker equivalence.
+The first firmware did not answer the startup handshake. The second answered with reduced world height, but long USB transfers stalled. The third revision paced the data and used fixed-point traversal. Run 20261231T161551542857Z stopped at warm-up pose âˆ’1 after four short reads. A subsequent reply released the pending 384 bytes with the correct checksum. The final client queues a second reply for every frame. Run 20261231T161727396529Z delivered all 855 frames with one AB warm-up retry, 45 warm-ups and 810 measured. Source hashes, driver, versions and per-board free heap are in manifest.json. The firmware pin is the SHA256 of the exact deployed image. Raw SHA256SUMS use whitespace separation. Hardware smoke tests exercised all templates, programmatic motion and aim, material placement, removal, JSON roundtrip and cross-worker equivalence.
 
 ## Optimized repeat
 

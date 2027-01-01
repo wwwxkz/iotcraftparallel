@@ -1,6 +1,9 @@
 #include <Arduino.h>
 #include <esp_rom_crc.h>
 #include <cmath>
+#include <Preferences.h>
+#include <cJSON.h>
+#include "templates.h"
 
 constexpr int W=192,H=108,D=88,Y=16,S=D+2;
 static int highest;
@@ -56,7 +59,7 @@ static void project(){
   }
 }
 static int rows;
-static volatile int completed;
+static volatile int completed, released;
 constexpr int BANDS=9;
 static uint32_t crc(const void* p, size_t n,uint32_t seed=0){
   return esp_rom_crc32_le(seed,(const uint8_t*)p,n);
@@ -66,6 +69,7 @@ static inline bool inside(int x,int y,int z){return unsigned(x)<D && unsigned(z)
 // Coordinates are shifted by half a voxel on the wire to preserve integer block centers.
 // One solid sentinel ring makes leaving the map a single byte test.
 // DDA ties cross Z, then Y, then X, as in the original renderer.
+static bool resident=false,woodland=false;
 static inline uint8_t ray(float dx,float dy,float dz,int b,int v,int y,int skip){
   int x=int(c.x),z=int(c.z);
   int i=dx>=0?1:-1,j=dy>=0?1:-1,k=dz>=0?S:-S;
@@ -81,14 +85,24 @@ static inline uint8_t ray(float dx,float dy,float dz,int b,int v,int y,int skip)
   }
   int offset=(z+1)*S+x+1;
   const uint8_t *layer=world[y];
+  int filter=0,light=0;
   for(;;){
     int t,face;
     if(u<v && u<w){t=u;u+=a;offset+=i;face=i>0?1:2;}
-    else if(v<w){t=v;v+=b;y+=j;if(unsigned(y)>unsigned(highest))return 0;layer=world[y];face=j<0?0:3;}
+    else if(v<w){t=v;v+=b;y+=j;if(unsigned(y)>unsigned(highest))return filter;layer=world[y];face=j<0?0:3;}
     else{t=w;w+=d;offset+=k;face=k>0?2:1;}
     int material=layer[offset];
     if(!material)continue;
-    if(material==255||t>64*8192)return 0;
+    if(material==255||t>64*8192)return filter;
+    if(resident){
+      int m=material>>5;
+      if(m==7||(!woodland&&m==5)){
+        if(!filter){filter=m<<5;light=face;}
+        continue;
+      }
+      if(filter)return filter+(m<<2)+((face+(material&1)+light)&3);
+      if(material<32)return material==24?24+face:material;
+    }
     int fog=std::min(3,t/(8192*12));
     return material+face*8+fog*2;
   }
@@ -148,7 +162,7 @@ static inline __attribute__((always_inline)) void render(int lane,int firstRow){
       if(entry>LIMIT)break;
       first+=b;y+=step;
     }
-    auto line=pixels+(firstRow+row)*W;
+    auto line=pixels+(((firstRow/rows)&1)*rows+row)*W;
     for(int t=0;t<N;t++){
       if(pending&(1u<<t)){memset(line+t*TILE,0,TILE);continue;}
       auto a=start[t];
@@ -159,10 +173,13 @@ static inline __attribute__((always_inline)) void render(int lane,int firstRow){
     }
   }
 }
+#include "resident.h"
 static void task(void*){
   for(;;){
     ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
     for(int band=0;band<BANDS;band++){
+      // Two alternating bands. Wait for the encoder to release the older one.
+      while(__atomic_load_n(&released,__ATOMIC_ACQUIRE)+2<=band)taskYIELD();
       render(1,(BANDS-1-band)*rows);
       __atomic_store_n(&completed,band+1,__ATOMIC_RELEASE);
     }
@@ -180,7 +197,9 @@ void setup(){
   pinMode(2,INPUT);
   Serial.setTxBufferSize(8192);Serial.setRxBufferSize(8192);Serial.begin(921600);Serial.setTimeout(500);
 
-  pixels=(uint8_t*)malloc(W*H);
+  pixels=(uint8_t*)malloc(2*W*H/BANDS);
+  resident_game::overlay=(uint8_t*)malloc(W*H);
+  resident_game::edits=(resident_game::Change*)malloc(resident_game::MAX_EDITS*sizeof(resident_game::Change));
   packed=(uint8_t*)malloc(W*H/BANDS+4);
   for(auto &p:world)p=(uint8_t*)malloc(S*S);
   done=xSemaphoreCreateBinary();
@@ -197,7 +216,9 @@ void loop(){
   uint32_t fault=(!pixels||!packed||!done||!worker)?100:0;
   for(int y=0;y<Y;y++)if(!world[y])fault=y+1;
   if(fault){reply(h.id,255,&fault,4);return;}
+  if(h.op>=5 && h.op<=8){residentRequest(h);return;}
   if(h.op==1){
+    resident=false;
     highest=0;worldCrc=0;
     memset(count,0,sizeof count);
     for(auto p:world){
@@ -229,8 +250,15 @@ void loop(){
       }
     }
     reply(h.id,2,&worldCrc,4);
-  }else if(h.op==3&&h.len==sizeof c){
-    memcpy(&c,body,sizeof c);
+  }else if(h.op==3&&(h.len==sizeof c||(resident&&h.len==8))){
+    if(h.len==8){
+      if(!resident)return;
+      c=playerCam();
+      memcpy(&c.rank,body,8);
+    }else{
+      resident=false;
+      memcpy(&c,body,sizeof c);
+    }
     if(c.size<1||c.size>3||c.rank<0||c.rank>=c.size||!inside(int(c.x),int(c.y),int(c.z)))return;
     uint32_t start=micros();
     rows=H/(c.size*BANDS);
@@ -240,12 +268,14 @@ void loop(){
     Header outHead{0x32544f49,h.id,0,0x36545342};
     uint32_t running=crc(&outHead,sizeof outHead);
     Serial.write((uint8_t*)&outHead,sizeof outHead);
+    __atomic_store_n(&released,0,__ATOMIC_RELEASE);
     __atomic_store_n(&completed,0,__ATOMIC_RELEASE);
     xTaskNotifyGive(worker);
     for(int band=0;band<BANDS;band++){
       render(0,(BANDS-1-band)*rows);
       while(__atomic_load_n(&completed,__ATOMIC_ACQUIRE)<=band)taskYIELD();
-      auto block=pixels+(BANDS-1-band)*rows*W;
+      auto block=pixels+((BANDS-1-band)&1)*rows*W;
+      if(resident)compose(block,(BANDS-1-band)*rows);
       // Foreground first. One token may encode two short tone changes.
       int n=rows*W,out=0,prior=0;
       for(int a=0;a<n&&out<n;){
@@ -274,6 +304,7 @@ void loop(){
       running=crc(data,len,crc(&len,2,running));
       Serial.write((uint8_t*)&len,2);
       Serial.write(data,len);
+      __atomic_store_n(&released,band+1,__ATOMIC_RELEASE);
     }
     xSemaphoreTake(done,portMAX_DELAY);
     uint32_t duration=micros()-start;

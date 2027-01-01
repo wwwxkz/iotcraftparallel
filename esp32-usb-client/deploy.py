@@ -37,7 +37,14 @@ def run():
         (folder/'installed.sha256').write_text(h)
     for i,port in enumerate(ports):
         link=Link(port)
-        try:print('ABC'[i],link.reset(),'bytes free')
+        try:
+            import struct
+            free = link.reset()
+            setup = struct.pack('<IBBBBB32s24s', 42, 0, 0, 3, 0, i, b'local', b'player')
+            code, ack = link.request(5, setup)
+            if code != 5 or len(ack) != 20:
+                raise RuntimeError('Board does not support resident play')
+            print('ABC'[i], free, 'bytes free')
         finally:link.s.close()
     (folder/'ports.json').write_text(json.dumps(ports))
     print('Three workers ready. Run Play.cmd.')

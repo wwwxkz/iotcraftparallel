@@ -29,13 +29,30 @@ class Link:
         msg=struct.pack('<4sIII',b'IOT2',self.seq,len(data),op)+data
         payload=msg+struct.pack('<I',zlib.crc32(msg))
         # A second reply flushes full USB packets on the CP210x driver.
-        if op==3 and not self.flags & 8:
+        # Variable MQTT replies can hit a full 64-byte CP210x packet
+        # (e.g. 192 bytes). Append a read-only world fence for a short tail.
+        variable = op == 8 or (op == 6 and len(data) >= 20 and data[19])
+        fences = 2 if variable else 1
+        if variable or (op==3 and not self.flags & 8):
             fence=struct.pack('<4sIII',b'IOT2',self.seq,0,2)
-            payload+=fence+struct.pack('<I',zlib.crc32(fence))
+            payload += (fence + struct.pack('<I', zlib.crc32(fence))) * fences
         s.write(payload)
         # Each outstanding render has an CRC-checked 24-byte world
         # fence after the image. Pull its guaranteed minimum up front.
-        head=s.read(40 if op==3 else 16)
+        extra_fences = 0
+
+        def receive(length):
+            nonlocal extra_fences
+            chunk = s.read(length)
+            # If the combined response is itself an exact multiple, flush
+            # once more without replaying the game input or network bytes.
+            if variable and len(chunk) < length and not extra_fences:
+                s.write(fence + struct.pack('<I', zlib.crc32(fence)))
+                extra_fences = 1
+                chunk += s.read(length - len(chunk))
+            return chunk
+
+        head=receive(40 if op==3 else 16)
         buf=head[16:]
         head=head[:16]
         if len(head)!=16:raise TimeoutError('missing USB header')
@@ -72,7 +89,16 @@ class Link:
                     self.wire = buf[:cursor]
             raw=None
         else:
-            body=buf+s.read(n+4+(24 if op==3 else 0)-len(buf))
+            body=buf+receive(n+4+(24 if op==3 else 0)-len(buf))
+            if variable:
+                checked = 0
+                while checked < fences + extra_fences:
+                    tail = receive(24)
+                    if len(tail) != 24 or tail[:16] != struct.pack('<4sIII', b'IOT2', self.seq, 4, 2) or zlib.crc32(tail[:20]) != int.from_bytes(tail[20:], 'little'):
+                        raise IOError('Resident USB fence')
+                    if op == 6 and tail[16:20] != body[8:12]:
+                        raise IOError('Resident state fence')
+                    checked += 1
             raw=body[:n+4]
             extra=body[n+4:]
             if len(raw)!=n+4 or zlib.crc32(head+raw[:-4])!=int.from_bytes(raw[-4:],'little'):
@@ -94,7 +120,7 @@ class Link:
             except IOError:time.sleep(.25)
         raise IOError('No game firmware response. Close other serial programs and run Install.cmd.')
     def render(self,pose,i,p):
-        code,raw=self.request(3,struct.pack('<5fii',*pose,i,p))
+        code,raw=self.request(3,struct.pack('<ii',i,p) if pose is None else struct.pack('<5fii',*pose,i,p))
         if isinstance(raw,list):
             band_size=W*H//(self.count*p)
             if code < 0 and self.decoder is not None:

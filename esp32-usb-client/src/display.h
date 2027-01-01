@@ -1,0 +1,118 @@
+// 3 x 5 glyphs, top row in the most significant bits.
+static void box(int x,int y,int w,int h,int col){
+  int l=std::max(x,0),r=std::min(x+w,W);
+  if(l<r)for(int j=std::max(y,0);j<std::min(y+h,H);j++)memset(overlay+j*W+l,col,r-l);
+}
+static void label(int x,int y,int col,const char* fmt,...){
+  static const char keys[]="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-./:+<>?";
+  static const uint16_t font[]={
+    0x2bed,0x6bae,0x7927,0x6b6e,0x79a7,0x79a4,0x796f,0x5bed,0x7497,0x124e,
+    0x5bad,0x4927,0x5fed,0x5f7d,0x7b6f,0x7be4,0x7b7b,0x6bad,0x79cf,0x7492,
+    0x5b6f,0x5b6a,0x5bfd,0x5aad,0x5a92,0x72a7,
+    0x7b6f,0x3497,0x73e7,0x73cf,0x5bc9,0x79cf,0x79ef,0x7249,0x7bef,0x7bcf,
+    0x1c0,2,0x12a4,0x410,0x5d0,0x2a22,0x222a,0x7282};
+  char t[68];va_list ap;va_start(ap,fmt);vsnprintf(t,sizeof t,fmt,ap);va_end(ap);
+  for(auto p=t;*p;p++,x+=4){
+    auto f=strchr(keys,toupper(*p));if(!f)continue;
+    int bits=font[f-keys];
+    for(int i=0;i<15;i++)if(bits&(16384>>i))box(x+i%3,y+i/3,1,1,col);
+  }
+}
+static void colors(){
+  int light=std::clamp(int(7+5*sinf(g.clock*.006283185f)),3,10);
+  if(uiLevel==light)return;
+  uiLevel=light;
+  const int base[]={0x93d7ff,0x71bf55,0xad7751,0x9ca5af,woodland?0x915733:0xfff4e4,
+    woodland?0x367739:0xb6f8ff,woodland?0xd89e59:0x326875,0x317bef};
+  const int ui[]={0,0x101b2b,0xf5f8ee,0x66e1b4,0xffcd6c,0xe36151,0x294158,0x8ba9bd,
+    0xf0af72,0xa574ef,0x706554,0xffdc27,0xa0593f,0x51bc75,0x3ce2ee,0};
+  for(int n=0;n<256;n++)for(int k=0;k<3;k++){
+    auto ch=[k](int rgb){return (rgb>>(16-8*k))&255;};
+    int m=n>>5,b=ch(base[m]);
+    if(n<16)b=ch(ui[n]);
+    else if(n<24)b=(b+(255-b)*(n-16)/8)*light/10;
+    else if(n<32)b=ch(0xe4a247)*(10-(n&3))*light/100;
+    else if(m==7||(m==5&&!woodland)){
+      int a=m==7?5:3;
+      b=(b*a+ch(base[(n>>2)&7])*(10-a))*(10-(n&3))*light/1000;
+    }else b=b*(20-((n>>3)&3)*2-(n&1)-((n>>1)&3))*light/200;
+    palette[n][k]=b;
+  }
+}
+static void panel(const char* title){
+  box(17,9,158,90,1);box(17,9,158,1,3);label(26,16,3,"%s",title);
+}
+static void ui(){
+  memset(overlay,0,W*H);colors();
+  auto &p=g.pos;
+  if(page==MENU){
+    panel("IOTCRAFT   /   ESP32");
+    label(26,28,4,"< %s >",scenes[sceneChoice]);
+    label(26,38,2,"TAB   %s",creativeChoice?"CREATIVE":"SURVIVAL");
+    label(26,48,2,"F6    %d BOARDS",workers);
+    label(26,58,2,"R     SEED %lu",(unsigned long)cfg.seed);
+    label(26,68,2,"L     SAVES");
+    box(25,79,142,12,6);label(32,83,3,"ENTER   START WORLD");
+  }else if(page==BAG){
+    box(2,2,188,104,1);label(6,6,3,"PACK   /   E TO CLOSE");
+    for(int i=0;i<36;i++){
+      auto s=g.slots[i];int x=6+11*(i%9),y=16+14*(i/9);
+      box(x,y,10,13,pick==i?4:g.slot==i?3:6);
+      if(!s.n)continue;
+      box(x+1,y+1,8,5,s.item<8?s.item*32:s.item==8?24:s.item==10?5:4);
+      label(x+1,y+7,2,"%d",s.n);
+    }
+    int i=(in.my-16)/14*9+(in.mx-6)/11;
+    if(in.mx<6||in.mx>=105||in.my<16||in.my>=72)i=g.slot;
+    auto s=g.slots[i];label(6,76,4,"%s  WEAR %d",nameOf(s.item),s.uses);
+    label(110,6,3,"CRAFT %s",nearBench()?"+BENCH":"");
+    for(i=0;i<10;i++)if(available(i)){
+      auto r=recipe(i);bool hover=in.mx>=108&&in.my>=15+7*i&&in.my<22+7*i;
+      label(110,16+7*i,hover?4:amount(r.a)>=r.na&&amount(r.b)>=r.nb?2:7,"%d %s",r.n,nameOf(r.item));
+      if(hover){
+        label(6,87,3,"NEED %d %s",r.na,nameOf(r.a));
+        if(r.nb)label(74,87,3,"+ %d %s",r.nb,nameOf(r.b));
+      }
+    }
+  }else if(page!=PLAY){
+    panel(page==PAUSE?"PAUSED":page==DEAD?"YOU DIED":"ESP32 SAVES");
+    label(26,30,4,"< SLOT %d >",saveSlot+1);
+    if(page!=DEAD&&page!=FILES)label(26,42,2,"F5   SAVE");
+    label(26,54,2,"F9   LOAD");
+    label(26,66,2,"ENTER  %s",page==DEAD?"RESPAWN":page==FILES?"BACK":"RESUME");
+    label(26,78,2,"L   MAIN MENU");
+  }else if(showHud){
+    box(93,54,7,1,2);box(96,51,1,7,2);
+    if(progress>0)box(89,59,int(14*progress),2,4);
+    box(0,0,W,8,1);
+    label(3,2,3,"%dP %dFPS  %s  %s",workers,1000/std::max(1,int(in.elapsed)),g.flight?"FLY":"WALK",netState==2?"ONLINE":"");
+    if(!g.creative){box(143,2,g.health,4,5);box(167,2,int(g.food),4,4);}
+    for(int i=0;i<9;i++){
+      int x=38+i*13;auto s=g.slots[i];
+      box(x,95,12,12,i==g.slot?3:1);
+      if(s.n){
+        box(x+1,96,10,4,s.item<8?s.item*32:s.item==10?5:4);
+        label(x+2,101,i==g.slot?1:2,"%d",s.n);
+      }
+    }
+    auto s=g.slots[g.slot];label(39,88,2,"%s %d",nameOf(s.item),s.uses);
+    if(debugView)label(3,11,4,"%d %d %d  EDITS %d",int(p.x)+g.origin.x,int(p.y)+g.origin.y,int(p.z)+g.origin.z,g.edits);
+    if(showMap){
+      for(int x=0;x<37;x++)for(int z=0;z<37;z++){
+        int m=0;for(int y=Y-1;y>=0&&!m;y--)m=block({int(p.x)+x-18,y,int(p.z)+z-18});
+        box(153+x,10+z,1,1,m==8?24:m?32*m:1);
+      }
+      box(170,27,3,3,5);
+    }
+    if(showHelp){
+      panel("FIELD GUIDE");
+      label(25,28,2,"WASD  SPACE JUMP  F4 FLY");
+      label(25,38,2,"HOLD LEFT MINE   RIGHT PLACE");
+      label(25,48,2,"E INVENTORY   CLICK TO CRAFT");
+      label(25,58,2,"1-9 SELECT   G EAT   TAB MAP");
+      label(25,68,2,"F DEVICE   V MOVE   ESC PAUSE");
+      label(25,78,2,"F1 HIDE HELP   F6 BOARDS");
+    }
+  }
+  if(noticeMs>0){box(0,99,W,9,1);label(3,101,4,"%s",notice);}
+}
