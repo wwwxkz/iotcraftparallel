@@ -41,13 +41,14 @@ class Display:
         pg.draw.rect(self.screen,color,rect,border_radius=5)
     def label(self,s,x,y,color=WHITE,font=None):
         self.screen.blit((font or self.font).render(s,True,color),(x,y))
-    def draw(self,img,w,p,fps,slot=1,note='',captured=True):
+    def draw(self,img,w,p,fps,slot=1,note='',captured=True,scene_only=False):
         surf=self.screen
         np.take(self.native,img,out=self.frame,mode='clip')
         top=np.clip(self.ys+int(w.player[4]*85),0,H)
         np.copyto(self.frame,self.gradient[top,None],where=img==0)
         pg.surfarray.blit_array(self.plane,self.frame.T)
         pg.transform.scale(self.plane,surf.get_size(),surf)
+        if scene_only:return
         if self.hud:
             self.panel((16,16,283,33))
             self.label('IoTCraft',28,23,GOLD)

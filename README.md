@@ -2,11 +2,11 @@
 
 ## IoTCraft Parallel · three USB ESP32s
 
-This fork adds a [Windows creative client](esp32-usb-client/README.md) to [Georgik's IoTCraft](https://github.com/georgik/iotcraft). Three classic ESP32 boards render alternating scanlines over independent USB links. The PC handles keyboard and mouse input and displays the combined frame.
+This fork adds a [Windows survival and creative client](esp32-usb-client/README.md) to [Georgik's IoTCraft](https://github.com/georgik/iotcraft). Three classic ESP32 boards render alternating scanlines over independent USB links. The PC handles keyboard and mouse input and displays the combined frame.
 
 1. Connect three ESP32 DevKits and install Python 3.12 with the Windows py launcher.
 2. For new boards, run [Install.cmd](esp32-usb-client/Install.cmd) and check the listed ports before flashing. For boards already running the firmware, use [Setup.cmd](esp32-usb-client/Setup.cmd).
-3. Double-click **[Play.cmd](Play.cmd)** at the repository root. Click inside to capture the mouse and press Q to quit.
+3. Start **[Play-Native.cmd](Play-Native.cmd)** or **[Play.cmd](Play.cmd)**. Choose **Survival / Wildlands**, press Enter and hold left click on a tree. Press E to craft and F5 to save. See the [first workbench guide](esp32-usb-client/README.md#start-a-survival-world).
 
 [Benchmark.cmd](esp32-usb-client/Benchmark.cmd) measured **31.29, 52.45 and 66.82 FPS** across two runs with one, two and three active workers at 192 × 108, displayed at 960 × 540. See the [test method](esp32-usb-client/METHODS.md) and [measured results](esp32-usb-client/runs/).
 

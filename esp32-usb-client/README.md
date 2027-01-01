@@ -1,25 +1,51 @@
-# IoTCraft USB creative client
+# IoTCraft USB Edition
 
-On a new machine [set up the boards](#setup-on-another-windows-pc) first. Double-click **Play.cmd** and click inside the game window. All three ESP32s should stay connected. Use **Q** to close it before benchmarking, restoring or opening any serial monitor. Press **Esc** to release the mouse without closing. The window starts with the mouse released.
+Use **Play-Native.cmd** in the repository root for compiled unpacking, or **Play.cmd** for Python unpacking. Both open the same game. On a new machine [set up the boards](#setup-on-another-windows-pc) first. Leave all three boards connected even when cycling the active count.
 
-![Physical three-worker frame](runs/20261231T170137851448Z/game.png)
+## Start a survival world
+
+Choose **Survival**, leave **Wildlands** selected and press **Enter**. You start walking, facing a tree. Use the arrows to choose an original template or click **New seed** for another landscape.
+
+1. Hold the left mouse button on a tree until the progress bar completes. Collect three logs for a workbench and wooden pick.
+2. Press **E** and click **Planks** three times. Click **Workbench** once and **Sticks** once. Each recipe consumes the ingredients shown. Either stick recipe works if you have the ingredients.
+3. Click the workbench stack and press a number from 1 to 9 to equip it. Press **E** again. Aim at clear ground two blocks away and right-click.
+4. Right-click the workbench or press **E** within four blocks. Craft a **Wood pick** with three planks and two sticks. Equip it. Mine stone for better tools.
+5. Forage grass or leaves for berries. Press **R** to eat. At high food levels, health slowly recovers. Falling or starving can kill you. Respawn retains inventory.
+
+![Crafting a wooden pick on the three-board client](docs/crafting.png)
+
+The seven desktop materials are preserved on the original templates. Those maps supply starting stacks through their give commands. Use four stone for a workbench and two grass for sticks there. Wildlands uses the quartz, glass and cyan wire codes for logs, leaves and planks. A placed workbench shares the plank or cyan material and has a separate stored location. Its identity appears when targeted and on the minimap. Glass and water remain opaque solid blocks.
+
+## Controls
 
 | Input | Action |
 |---|---|
-| WASD and mouse | Move and look |
-| Space / left Ctrl / left Shift | Fly up / down / faster |
-| Left / right click | Remove / place within 12 blocks |
-| 1–7 or wheel | Select material |
-| F1 / F3 / M | Help / HUD / map |
-| F5 / F9 | Save a new JSON snapshot / load newest |
-| F6 | Cycle active workers 3 → 1 → 2 → 3 |
-| Esc / Q | Release mouse / exit |
+| WASD, mouse, Shift | Move, look, sprint |
+| Space | Jump while grounded |
+| F4 or double Space | Switch walking and flying. Space and left Ctrl move up and down in flight |
+| Hold left click / right click | Mine and collect / place, use bench or eat selected food |
+| 1–9 or wheel | Select a hotbar slot |
+| E or Tab | Backpack and crafting. Click a stack then a destination to move or swap. Right-click the destination to split. Delete discards a selected survival stack |
+| R | Eat a ration |
+| M / F3 / G / F1 | Map, HUD, debug values, help |
+| F5 / F9 | Save snapshot / load latest |
+| L in main menu | Browse saved snapshots |
+| F6 | Cycle 3, 1 and 2 active boards |
+| Esc / Q | Close inventory or pause and release mouse / quit |
 
-Run `Play.cmd modern`, `Play.cmd default`, `Play.cmd creative` or `Play.cmd medieval`. A path to a compatible desktop JSON world also works. Drag a JSON file onto Play.cmd. F5 snapshots go into saves. Unsaved edits disappear on exit or reload.
+Use **F5 before quitting, reloading or returning to the main menu**. Snapshots are written to saves. Open a specific JSON file by dragging it onto Play.cmd. Saves store time, position, mode, inventory, tool wear, health, food and workbenches. Compatible desktop JSON files import their block inventory. Extra USB gameplay data is preserved by this client. Desktop round-trips may drop those fields and show the original seven block types.
+
+Direct launch examples from the root
+
+    Play-Native.cmd wildlands --mode survival --seed 314159
+    Play.cmd medieval --mode creative
+    Play.cmd modern --boards 2
+
+The template named creative and the game mode are separate. Use --mode creative for unlimited building. Saved games restore their own mode.
 
 ## What runs where
 
-This is a creative-mode port in the IoTCraft clone at upstream c987559ee3f5e7e86d3b2049a60a169fd703717e. It reads the original desktop-client/scripts/world_templates text files, implements wall, place, tp and look, and uses the BlockType names and WorldSaveData fields in desktop-client/src. All seven materials are unlimited so give commands have no effect. The volume is x,z from −44 to 43 and y from 0 to 15. Out-of-range saves are rejected. It uses flight and a simple point collision test. Glass and water are opaque. The Bevy runtime, multiplayer, MQTT device management, and full desktop physics and inventory are outside the USB port.
+The USB game uses the desktop templates and JSON block conventions from IoTCraft c987559. The bounded volume supports x and z from -44 to 43 and y from 0 to 15. It implements the local walking, flight and inventory controls with its own collision and gameplay logic. The day cycle, survival stats, tools, crafting and Wildlands generation are USB additions. The client does not run Bevy, multiplayer or MQTT device management. The PC runs simulation and controls lighting through palette changes.
 
 Each board holds the same voxel volume. A worker traces every p-th row of a 192 × 108 image and splits those rows across both cores. Each link returns shaded palette indices as nine streamed bands using raw bytes or lossless run lengths. The PC handles input, targeting, edits, persistence, sky color, palette, nearest-neighbor enlargement to 960 × 540 and the HUD. It never substitutes a software renderer. F6 controls the number of active renderers while all three links remain open.
 
