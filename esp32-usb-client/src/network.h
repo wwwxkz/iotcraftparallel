@@ -4,7 +4,7 @@ struct Avatar {
   Cell at;
   uint32_t seen;
   int kind;
-  bool on;
+  bool on,simulated;
 };
 static Avatar people[12],devices[12];
 
@@ -61,6 +61,7 @@ static bool position(cJSON* j,Cell &a,bool array=false){
 }
 static void mark(Avatar* list,const char* id,Cell a,int kind,bool on){
   if(!safeName(id))return;
+  if(list==devices)for(auto &v:devices)if(v.simulated&&!strcmp(id,v.id))return;
   for(int i=0;i<12;i++){
     auto &v=list[i];
     if(!v.id[0]||!strcmp(v.id,id)||(kind==1&&clockMs-v.seen>5000)){
@@ -68,6 +69,26 @@ static void mark(Avatar* list,const char* id,Cell a,int kind,bool on){
       strcpy(v.id,id);v.at=a;v.kind=kind;v.on=on;v.seen=clockMs;return;
     }
   }
+}
+static bool blinking;
+static uint32_t blinkAt;
+static int deviceIndex(const char* id){
+  for(int i=0;i<12;i++)if(!strcmp(devices[i].id,id))return i;
+  return -1;
+}
+static bool makeDevice(const char* id,Cell pos,int kind){
+  if(!safeName(id)||deviceIndex(id)>=0)return false;
+  int i=deviceIndex("");
+  if(i<0)return false;
+  auto &a=devices[i];a={};strcpy(a.id,id);
+  a.at=pos;a.kind=kind;a.simulated=true;dirty=true;
+  return true;
+}
+static void loadFixtures(){
+  for(auto &a:devices)if(a.simulated)a={};
+  for(auto &d:fixtures)if(d.scene==g.scene)
+    makeDevice(d.id,{d.x,d.y+(g.scene==10),d.z},d.kind);
+  blinking=g.scene==10;blinkAt=clockMs+500;
 }
 static void dispatch(const char* topic,char* msg){
   if(!strcmp(topic,"home/sensor/temperature")){
@@ -106,7 +127,7 @@ static void dispatch(const char* topic,char* msg){
       sending=0;
     }else if(!strcmp(tail,"usb/region")&&!(cfg.quick&2)){
       auto seed=field(j,"seed"),scene=field(j,"scene");
-      if(cJSON_IsNumber(seed)&&cJSON_IsNumber(scene)&&scene->valueint>=0&&scene->valueint<5&&
+      if(cJSON_IsNumber(seed)&&cJSON_IsNumber(scene)&&scene->valueint>=0&&scene->valueint<SCENES&&
          seed->valuedouble>=0&&seed->valuedouble<=4294967295.){
         uint32_t k=uint32_t(seed->valuedouble);
         if(k!=g.seed||g.scene!=scene->valueint){
@@ -119,7 +140,7 @@ static void dispatch(const char* topic,char* msg){
 }
 static void mqttInput(uint8_t* src,int length){
   if(!in.network){
-    if(netState){memset(people,0,sizeof people);memset(devices,0,sizeof devices);dirty=true;}
+    if(netState){memset(people,0,sizeof people);for(auto &a:devices)if(!a.simulated)a={};dirty=true;}
     netState=rxn=0;return;
   }
   if(!netState){
@@ -158,6 +179,10 @@ static void mqttInput(uint8_t* src,int length){
   }
 }
 static void mqttOutput(){
+  if(blinking&&clockMs>=blinkAt){
+    for(auto &a:devices)if(a.simulated&&a.kind==2){a.on=!a.on;dirty=true;}
+    blinkAt=clockMs+500;
+  }
   for(auto &a:people)if(*a.id&&clockMs-a.seen>5000){a.id[0]=0;dirty=true;}
   if(netState!=2)return;
   if(clockMs>=nextPing){packet(0xc0,0);nextPing=clockMs+5000;}
@@ -198,8 +223,9 @@ static int pointedDevice(){
   for(int i=0;i<12;i++)if(*devices[i].id){
     Cell t=local(devices[i].at);
     float x=t.x+.5f-p.x,y=t.y+.5f-p.y,z=t.z+.5f-p.z;
+    if(devices[i].kind==3)y+=.5f;
     float along=x*dx+y*dy+z*dz;
-    if(along>=0&&along<depth&&x*x+y*y+z*z-along*along<=.49f){best=i;depth=along;}
+    if(along>=0&&along<depth&&x*x+y*y+z*z-along*along<=(devices[i].kind==3?1.1f:.49f)){best=i;depth=along;}
   }
   return best;
 }
@@ -218,9 +244,9 @@ static void deviceInput(int i){
     snprintf(topic,sizeof topic,"home/%s/%s",a.id,a.kind==3?"door":"light");
     strcpy(payload,a.kind==3?(next?"OPEN":"CLOSE"):(next?"ON":"OFF"));
   }
-  if(sendTopic(topic,payload)){
+  if(a.simulated||sendTopic(topic,payload)){
     if(!key(MOVE_DEVICE))a.on=!a.on;
-    dirty=true;say("DEVICE COMMAND SENT");
+    dirty=true;say(a.simulated?"LOCAL DEVICE UPDATED":"DEVICE COMMAND SENT");
   }else say("DEVICE SEND FAILED");
 }
 static void putActors(){

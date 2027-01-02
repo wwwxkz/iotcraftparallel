@@ -4,6 +4,7 @@ static bool clear(float x,float y,float z){
       for(int i=int(x-.2999f);i<=int(x+.2999f);i++){
         int m=block({i,j,k});
         if(m&&m!=7)return false;
+        if(inside(i,j,k)&&voxel({i,j,k})==12)return false;
       }
   return true;
 }
@@ -28,7 +29,10 @@ static void spawn(){
   }
   rebuild();
   auto &p=g.pos;
-  if(!g.creative||!clear(p.x,p.y,p.z)){
+  if(g.scene==5||g.scene==6){p.y=2.6f;p.z=44.5f;}
+  else if(g.scene==9){p.x=50.5f;p.z=51.5f;p.y=2.6f;}
+  else if(g.scene==10){p.y=2.6f;p.z=50.5f;}
+  else if(!g.creative||!clear(p.x,p.y,p.z)){
     for(int y=15;y>=0;y--)if(block({int(p.x),y,int(p.z)})){p.y=y+2.6f;break;}
   }
   shift();grounded=!clear(p.x,p.y-.004f,p.z);
@@ -39,7 +43,7 @@ static void newGame(){
   if(g.creative){for(int i=1;i<=8;i++)add(i,64);}
   else if(!g.scene){add(10,3);g.slot=1;}
   else for(auto &t:templates)if(t.scene==g.scene&&t.material==-3)add(t.a,t.b);
-  spawn();progress=0;lastJump=0;pick=-1;uiLevel=-1;
+  loadFixtures();spawn();progress=0;lastJump=0;pick=-1;uiLevel=-1;
 }
 static void advance(float dt){
   auto &p=g.pos;
@@ -176,8 +180,8 @@ static bool snapshot(bool writing){
   }else if(memory.getBytes(slotKey,buf,n)==n&&head[0]==version&&head[1]==crc(buf+8,n-8)){
     Save &s=*(Save*)(buf+8);
     if(s.edits>=0&&s.edits<=MAX_EDITS&&n==8+sizeof g+sizeof(Change)*s.edits&&
-       s.scene>=0&&s.scene<5&&s.slot>=0&&s.slot<9){
-      g=s;memcpy(edits,buf+8+sizeof g,n-8-sizeof g);rebuild();page=PLAY;
+       s.scene>=0&&s.scene<SCENES&&s.slot>=0&&s.slot<9){
+      g=s;loadFixtures();memcpy(edits,buf+8+sizeof g,n-8-sizeof g);rebuild();page=PLAY;
       uiLevel=-1;grounded=!clear(g.pos.x,g.pos.y-.005f,g.pos.z);ok=true;say("LOADED");
     }
   }

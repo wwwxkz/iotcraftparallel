@@ -1,8 +1,26 @@
 # ESP32-resident game
 
+## Script and cache follow-up
+
+The current binary SHA-256 is recorded in firmware.sha256. It is 380896 bytes. The previous communications profile dates from adbc27d. Its measured rates belong to that revision. The additional scenes, commands and remaining gaps are described in [PARITY.md](PARITY.md).
+
+Use the setup environment with all three verified devices and the native decoder installed. `python check_scripts.py` opens six additional scenes and tests simulation-only fixtures and commands. It compares scan and cached images, palettes and state digests over 13 matched checkpoints. These include edit, deletion, a page transition and a distant move. An initial destination hit a canopy. It remains a rejection test. We added an ascent to ensure travel passed the page threshold. `python check_parity.py`, `python check_input.py`, `python check_resident.py` and `python test_broker.py` exercise the prior behavior. None requires new save writes.
+
+### Same-firmware experiment
+
+Run `python cache_trial.py`. The setup byte uses mask 4 to force a descending vertical scan and mask 8 to fix simulation time at 33 ms. The latter makes the game state, HUD and palette deterministic. Normal launch uses measured time and enables the cache. Local x and z select one of 4096 bytes by their low six bits. A valid bit, two quadrant tags and a five-bit height plus one encode the result. Dynamic actors are drawn separately. The affected column is invalidated on edit and the table is cleared on page rebuild. No game state, frames or map layers are cached on the PC during normal play.
+
+The [raw run](runs/20270102T190836869392Z-cache/cache.csv) uses the new executable, three renderers, HUD on, 240 MHz and 921600 baud. Ten pairs per route use balanced, shuffled period order with seed 261020. All 1400 frames (including 200 warmups) were checked as 700 pairs of SHA-256 palette plus image digests and state checksums. The update timer includes USB simulation requests, state checks and palette synchronization. Total time includes image delivery and decoding, excluding verification hashing and display. Cache counters cover setup and warmups too. Run `python runs/20270102T190836869392Z-cache/cache_analysis.py` for pooled throughput, order-stratified 20000-draw paired intervals, all 252 balanced period reassignments per route and the post hoc influence analysis.
+
+| Route | Scan FPS | Cached FPS | Mean update saving in ms (95% interval) | Median paired saving in ms |
+|---|---:|---:|---:|---:|
+| Wildlands | 23.34 | 27.69 | 2.81 (0.76 to 5.17) | 1.15 |
+| Room | 29.27 | 30.89 | 2.15 (0.68 to 3.38) | 2.13 |
+
+The primary comparison is update time. The Wildlands total difference was influenced by pairs 8 and 9. The Room total interval includes zero. A fixed simulated clock, a single host, serial latency and two stationary turns limit generalization. CPU isolation and a real-time moving-camera replication are still open. The positive update results support retaining the identical-output cache. There is no claim of a universal frame-rate gain.
 ## Desktop parity revision and link measurements
 
-[PARITY.md](PARITY.md) records the source comparison and open gaps. The original d2e0cf7 binary and current build are different. The current hardware SHA-256 is in firmware.sha256. It was built with the same PlatformIO environment, 240 MHz, -O3 and -ffast-math. All three applications were verified after hard reset. Their 24 KiB NVS regions were byte-identical to their pre-update snapshots. The retained slot 3 loaded one edit and four planks, world checksum 199717013. Two preflight reads on B stopped before any firmware writes, first during a digest transfer and then during RAM stub loading. A complete new audit passed before deployment.
+[PARITY.md](PARITY.md) records the source comparison and open gaps. The original d2e0cf7 binary and current build are different. The adbc27d digest is in that revision of firmware.sha256. It was built with the same PlatformIO environment, 240 MHz, -O3 and -ffast-math. All three applications were verified after hard reset. Their 24 KiB NVS regions were byte-identical to their pre-update snapshots. The retained slot 3 loaded one edit and four planks, world checksum 199717013. Two preflight reads on B stopped before any firmware writes, first during a digest transfer and then during RAM stub loading. A complete new audit passed before deployment.
 
 Run `python check_parity.py` for the distant 15-position fixture and map, inventory, outline, placement and text commands. It passed both on A alone during rollout and on the full cluster, with world checksum 3271540711. `python check_input.py` injects Pygame events into the real terminal and checks all boards. `python check_resident.py` also covers glass and water. Run `python test_broker.py` with the optional dependencies below for independent A and B sessions, including an aimed lamp and a nearer off-axis lamp. The fixture verifies the MQTT command rather than actuating physical equipment.
 

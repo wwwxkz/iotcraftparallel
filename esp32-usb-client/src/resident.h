@@ -61,7 +61,14 @@ static uint8_t *overlay,palette[256][3];
 static float progress;
 static Cell digging;
 static int digSlot;
-static const char* scenes[]={"WILDLANDS","MEDIEVAL","MODERN","DEFAULT","CREATIVE"};
+static const char* scenes[]={"WILDLANDS","MEDIEVAL","MODERN","DEFAULT","CREATIVE",
+  "ROOM","HOUSE","NEW WORLD","BACKGROUND","TEST MAP","DEVICES"};
+constexpr int SCENES=sizeof(scenes)/sizeof(*scenes);
+// 6 low bits per horizontal coordinate select a cell. Pack quadrant tag and
+// top Y+1 into one byte. Zero means unknown. Actor markers are not terrain.
+static uint8_t surface[64][64];
+static uint32_t probes,misses;
+static void loadFixtures();
 static const char* items[]={"HAND","GRASS","DIRT","STONE","LOG","LEAVES","PLANKS","WATER",
   "BENCH","STICK","BERRY","MEAL","PICK","AXE","SPADE","WOOD PICK","WOOD AXE"};
 static const uint8_t lives[]={0,0,0,0,0,0,0,0,0,0,0,0,96,80,64,32,32};
@@ -97,6 +104,7 @@ static int terrainHeight(int x,int z){
   return 1+(h>>6);
 }
 static void rebuild(){
+  memset(surface,0,sizeof surface);
   woodland=g.scene==0;
   for(auto p:world){
     memset(p,255,S*S);
@@ -126,7 +134,7 @@ static void rebuild(){
       }
       for(int j=1;j<=4;j++)place({x,h+j,z},4);
     }
-  }else for(auto &t:templates)if(t.scene==g.scene&&t.material>0){
+  }else for(auto &t:templates)if(t.scene==g.scene&&t.material>=0){
     for(int y=std::min(t.b,t.e);y<=std::max(t.b,t.e);y++)
       for(int z=std::min(t.c,t.f);z<=std::max(t.c,t.f);z++)
         for(int x=std::min(t.a,t.d);x<=std::max(t.a,t.d);x++)
@@ -140,7 +148,9 @@ static bool change(Cell abspos,int m){
   if(i==MAX_EDITS){say("EDIT MEMORY FULL");return false;}
   if(i==g.edits)g.edits++;
   edits[i]={abspos,uint8_t(m),{}};
-  place(local(abspos),m);dirty=true;return true;
+  auto q=local(abspos);
+  if(inside(q.x,q.y,q.z))surface[q.z&63][q.x&63]=0;
+  place(q,m);dirty=true;return true;
 }
 static bool shift(){
   Camera &p=g.pos;
@@ -219,7 +229,7 @@ static void eat(){
 #include "display.h"
 static void step(){
   if(page==CONSOLE){consoleStep();return;}
-  if(page==PLAY&&(in.held&256)){page=CONSOLE;lineIn[0]=0;return;}
+  if(page==PLAY&&(in.held&256)){page=CONSOLE;recall=0;lineIn[0]=0;return;}
   int d=key(RIGHT)-key(LEFT),y=in.my;
   if(key(WORKERS))workers=workers%cfg.boards+1;
   if(key(LOAD)){snapshot(false);return;}
@@ -232,7 +242,7 @@ static void step(){
       if(y>=66&&y<76)in.press|=1u<<BROWSE;
       if(y>=79&&y<92)in.press|=1u<<ENTER;
     }
-    sceneChoice=(sceneChoice+d+5)%5;
+    sceneChoice=(sceneChoice+d+SCENES)%SCENES;
     if(key(MAP))creativeChoice=!creativeChoice;
     if(key(REROLL))cfg.seed=mix(cfg.seed+clockMs+1);
     if(key(BROWSE))page=FILES;
@@ -312,19 +322,20 @@ static void request(Header h){
     memcpy(&cfg,body,sizeof cfg);cfg.room[31]=cfg.name[23]=0;
 
 
-    if(!edits||!overlay||cfg.scene>4||cfg.boards<1||cfg.boards>3||cfg.rank>=cfg.boards||
+    if(!edits||!overlay||cfg.scene>=SCENES||cfg.boards<1||cfg.boards>3||cfg.rank>=cfg.boards||
        !safeName(cfg.room)||!safeName(cfg.name)){reply(h.id,255,nullptr,0);return;}
     resident=true;sceneChoice=cfg.scene;creativeChoice=cfg.creative;workers=cfg.boards;
-    showHud=true;mapMode=1;lineIn[0]=history[0]=0;showHelp=debugView=false;page=cfg.quick&1?PLAY:MENU;
+    showHud=true;mapMode=1;memset(older,0,sizeof older);lineIn[0]=history[0]=0;showHelp=debugView=false;page=cfg.quick&1?PLAY:MENU;
     in={};clockMs=noticeMs=saveSlot=nextPose=netState=txn=rxn=0;sending=-1;
     memset(people,0,sizeof people);memset(devices,0,sizeof devices);
-    *temperature=*notice=0;newGame();update();last=millis();
+    probes=misses=0;*temperature=*notice=0;newGame();update();last=millis();
   }else if(!resident)return;
   else if(h.op==6&&h.len>=sizeof in){
     Input next;memcpy(&next,body,sizeof next);
     if(next.tick==in.tick+1){
       in=next;uint32_t now=millis();
-      if(!cfg.rank)in.elapsed=std::clamp<uint32_t>(uint32_t(now-last),1u,160u);
+      if(cfg.quick&8)in.elapsed=33; // deterministic comparison sessions only
+      else if(!cfg.rank)in.elapsed=std::clamp<uint32_t>(uint32_t(now-last),1u,160u);
       last=now;clockMs+=in.elapsed;noticeMs=std::max(0,noticeMs-int(in.elapsed));
       size_t offset=sizeof in;
       if(in.held&2048){
@@ -336,19 +347,20 @@ static void request(Header h){
     }else if(next.tick!=in.tick)return;
   }else if(h.op==7){reply(h.id,7,palette,sizeof palette);return;}
   else if(h.op==8){
-    char info[400];Preferences nvs;int slots=0,peers=0,dev=0;
+    char info[500];Preferences nvs;int slots=0,peers=0,dev=0;
     if(nvs.begin("iotcraft",true)){
       for(int i=0;i<3;i++){slotKey[5]='0'+i;if(nvs.isKey(slotKey))slots|=1<<i;}
       nvs.end();
     }
     for(auto &a:people)peers+=!!*a.id;
-    for(auto &a:devices)dev+=!!*a.id;
+    int lit=0,locals=0;
+    for(auto &a:devices)if(*a.id){dev++;lit+=a.on;locals+=a.simulated;}
     Cell lastEdit=g.edits?edits[g.edits-1].pos:Cell{};
     int n=snprintf(info,sizeof info,
       "{\"heap\":%u,\"seed\":%u,\"scene\":%d,\"edits\":%d,\"slots\":%d,\"slot\":%d,\"status\":\"%.40s\","
-      "\"peers\":%d,\"devices\":%d,\"net\":%d,\"logs\":%d,\"planks\":%d,\"origin\":[%d,%d,%d],\"health\":%d,\"hash\":%u,\"map\":%d,\"selected\":%d,\"last\":[%d,%d,%d]}",
+      "\"peers\":%d,\"devices\":%d,\"net\":%d,\"logs\":%d,\"planks\":%d,\"origin\":[%d,%d,%d],\"health\":%d,\"hash\":%u,\"map\":%d,\"selected\":%d,\"last\":[%d,%d,%d],\"probes\":%u,\"misses\":%u,\"active\":%d,\"local\":%d}",
       unsigned(ESP.getMaxAllocHeap()),unsigned(g.seed),g.scene,g.edits,slots,saveSlot,notice,peers,dev,netState,
-      amount(4),amount(6),g.origin.x,g.origin.y,g.origin.z,g.health,unsigned(worldHash),mapMode,g.slot,lastEdit.x,lastEdit.y,lastEdit.z);
+      amount(4),amount(6),g.origin.x,g.origin.y,g.origin.z,g.health,unsigned(worldHash),mapMode,g.slot,lastEdit.x,lastEdit.y,lastEdit.z,unsigned(probes),unsigned(misses),lit,locals);
     reply(h.id,8,info,n);return;
   }else return;
   reply(h.id,h.op,response,sizeof ack+(cfg.rank?0:txn));

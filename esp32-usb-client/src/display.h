@@ -61,6 +61,25 @@ static void targetBox(){
     for(int j=0;j<=n;j++)box(u[i]+dx*j/n,v[i]+dy*j/n,1,1,3);
   }
 }
+static uint8_t topColor(int x,int z){
+  if(unsigned(x)>=D||unsigned(z)>=D)return 1;
+  probes++;
+  auto &slot=surface[z&63][x&63];
+  int tag=128|((x>>6)<<5)|((z>>6)<<6);
+  int y;
+  if(!(cfg.quick&4)&&(slot&224)==tag)y=(slot&31)-1;
+  else{
+    misses++;
+    for(y=Y-1;y>=0&&!block({x,y,z});--y){}
+    if(!(cfg.quick&4))slot=tag|(y+1);
+  }
+  if(y<0)return 1;
+  int m=block({x,y,z});
+  if(m==8)return 24;
+  if(m==7||(!woodland&&m==5))return m*32;
+  int shade=std::clamp((16-y-g.origin.y)/5,0,3);
+  return m*32+shade*8;
+}
 static void ui(){
   memset(overlay,0,W*H);colors();
   auto &p=g.pos;
@@ -131,8 +150,14 @@ static void ui(){
       for(int x=0;x<37;x++)for(int z=0;z<37;z++){
         int a=int(p.x)+lroundf(cs*(x-18)-sn*(z-18));
         int b=int(p.z)+lroundf(sn*(x-18)+cs*(z-18));
-        int m=0;for(int y=Y-1;y>=0&&!m;y--)m=block({a,y,b});
-        box(153+x,10+z,1,1,m==8?24:m?32*m:1);
+        overlay[(10+z)*W+153+x]=topColor(a,b);
+      }
+      for(auto list:{devices,people})for(int i=0;i<12;i++){
+        auto &v=list[i];if(!*v.id)continue;
+        Cell cell=local(v.at);
+        int a=cell.x-int(p.x),b=cell.z-int(p.z);
+        int u=lroundf(a*cs+b*sn),w=lroundf(-a*sn+b*cs);
+        if(abs(u)<18&&abs(w)<18)box(170+u,27+w,3,3,v.kind==1?9:v.kind==2?10+v.on:v.kind==3?12+v.on:14);
       }
       box(170,27,3,3,5);
       box(171+lroundf(3*sinf(p.yaw)*(mapMode==2)),28-(mapMode==1?3:lroundf(3*cosf(p.yaw))),1,1,2);

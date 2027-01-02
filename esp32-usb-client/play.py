@@ -27,7 +27,7 @@ def exchange(link, op, data=b''):
 
 class Terminal:
     def __init__(self, fleet, scene=0, creative=False, quick=False, seed=42,
-                 room='local', name='player', host=False):
+                 room='local', name='player', host=False, *, scan=False, fixed=False):
         self.fleet = fleet
         self.tick = 0
         self.colors = None
@@ -35,7 +35,7 @@ class Terminal:
 
         def start(i):
             data = struct.pack('<IBBBBB32s24s', seed, scene, creative, len(fleet.links),
-                               int(quick) + 2 * host, i, room.encode(), name.encode())
+                               int(quick) + 2 * host + 4 * scan + 8 * fixed, i, room.encode(), name.encode())
             return exchange(fleet.links[i], 5, data)
 
         self.accept(list(fleet.pool.map(start, range(len(fleet.links)))))
@@ -156,12 +156,13 @@ def run(args, fleet, sock):
 def main():
     import re
     p = argparse.ArgumentParser(description=__doc__)
-    worlds = ('wildlands', 'medieval', 'modern', 'default', 'creative')
+    worlds = ('wildlands', 'medieval', 'modern', 'default', 'creative', 'room', 'house',
+              'new_world', 'background_world', 'test_map', 'init_world')
     p.add_argument('world', nargs='?', choices=worlds)
     p.add_argument('--mode', choices=('survival', 'creative'))
     p.add_argument('--boards', type=int, choices=(1, 2, 3), default=3)
     p.add_argument('--quick', action='store_true')
-    p.add_argument('--scene', type=int, choices=range(5), default=0)
+    p.add_argument('--scene', type=int, choices=range(len(worlds)), default=0)
     p.add_argument('--creative', action='store_true')
     p.add_argument('--seed', type=int, default=42)
     p.add_argument('--frames', type=int)
